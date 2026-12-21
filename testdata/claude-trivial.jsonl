@@ -1,0 +1,3 @@
+{"type": "user", "uuid": "v1", "sessionId": "851d8314-fe69-4eeb-8493-ec34a56168f3", "timestamp": "2026-12-20T09:00:00Z", "cwd": "/tmp/x", "message": {"role": "user", "content": "/code-review"}}
+{"type": "user", "uuid": "v2", "timestamp": "2026-12-20T09:00:01Z", "isMeta": true, "message": {"role": "user", "content": "<command-message>code-review</command-message>"}}
+{"type": "assistant", "uuid": "v3", "timestamp": "2026-12-20T09:00:02Z", "isApiErrorMessage": true, "message": {"role": "assistant", "content": [{"type": "text", "text": "OAuth session expired"}]}}

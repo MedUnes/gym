@@ -176,20 +176,33 @@ var (
 	verRe   = regexp.MustCompile(`(\d+)\.\d+\.\d+`)
 )
 
-func probeOpencode(bin string) ocCLI {
-	path, err := exec.LookPath(bin)
-	if err != nil {
-		return ocCLI{err: err}
+func toolCmd(ctx context.Context, launcher []string, bin string, args ...string) *exec.Cmd {
+	if len(launcher) == 0 {
+		return exec.CommandContext(ctx, bin, args...)
 	}
+	argv := append(append(append([]string{}, launcher[1:]...), bin), args...)
+	return exec.CommandContext(ctx, launcher[0], argv...)
+}
+
+func probeOpencode(launcher []string, bin string) ocCLI {
+	path := bin
+	if len(launcher) == 0 {
+		p, err := exec.LookPath(bin)
+		if err != nil {
+			return ocCLI{err: err}
+		}
+		path = p
+	}
+	key := strings.Join(append(append([]string{}, launcher...), path), "\x00")
 	ocMu.Lock()
 	defer ocMu.Unlock()
-	if p, ok := ocProbe[path]; ok {
+	if p, ok := ocProbe[key]; ok {
 		return p
 	}
 	run := func(args ...string) string {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, path, args...)
+		cmd := toolCmd(ctx, launcher, path, args...)
 		cmd.Stdin = strings.NewReader("")
 		out, _ := cmd.CombinedOutput()
 		return string(out)
@@ -203,12 +216,12 @@ func probeOpencode(bin string) ocCLI {
 			p.err = fmt.Errorf("this opencode (%s) has no `run %s`: gym needs it to run opencode without tools, so it won't run it", strings.TrimSpace(run("--version")), f)
 		}
 	}
-	ocProbe[path] = p
+	ocProbe[key] = p
 	return p
 }
 
-func opencodeArgs(bin, dir, model string) ([]string, error) {
-	p := probeOpencode(bin)
+func opencodeArgs(launcher []string, bin, dir, model string) ([]string, error) {
+	p := probeOpencode(launcher, bin)
 	if p.err != nil {
 		return nil, p.err
 	}
@@ -232,21 +245,22 @@ func opencodeArgs(bin, dir, model string) ([]string, error) {
 	return args, nil
 }
 
-func OpencodeCommand(model string) (string, error) {
-	args, err := opencodeArgs("opencode", OpencodeDir(), model)
+func OpencodeCommand(c Config) (string, error) {
+	args, err := opencodeArgs(c.Launcher, "opencode", OpencodeDir(), c.Model)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("opencode %d.x: `opencode %s` < prompt", probeOpencode("opencode").major, strings.Join(args, " ")), nil
+	line := strings.Join(append(append(append([]string{}, c.Launcher...), "opencode"), args...), " ")
+	return fmt.Sprintf("opencode %d.x: `%s` < prompt", probeOpencode(c.Launcher, "opencode").major, line), nil
 }
 
-func dropOpencodeSession(bin, dir, sid string) {
+func dropOpencodeSession(launcher []string, bin, dir, sid string) {
 	if !safeSession.MatchString(sid) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "session", "delete", sid)
+	cmd := toolCmd(ctx, launcher, bin, "session", "delete", sid)
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader("")
 	_ = cmd.Run()
@@ -269,6 +283,9 @@ func New(c Config, agentFlag, modelFlag, sourceAgent string) (Runner, error) {
 		model = c.APIModel
 	}
 	timeout := time.Duration(c.TimeoutSec) * time.Second
+	if name == "" && len(c.Launcher) > 0 {
+		return nil, errors.New("with a launcher, gym cannot see which agents exist: set one with `gym config agent claude` or `gym config agent opencode`")
+	}
 	if name == "" {
 		for _, cand := range []string{sourceAgent, "claude", "opencode"} {
 			if cand == "" {
@@ -285,9 +302,9 @@ func New(c Config, agentFlag, modelFlag, sourceAgent string) (Runner, error) {
 	}
 	switch name {
 	case "claude":
-		return &cli{name: "claude", bin: "claude", model: model, timeout: timeout}, nil
+		return &cli{name: "claude", bin: "claude", model: model, timeout: timeout, launcher: c.Launcher}, nil
 	case "opencode":
-		return &cli{name: "opencode", bin: "opencode", model: model, timeout: timeout}, nil
+		return &cli{name: "opencode", bin: "opencode", model: model, timeout: timeout, launcher: c.Launcher}, nil
 	case "cmd":
 		if len(c.Command) == 0 {
 			return nil, errors.New("agent=cmd needs \"command\" in ~/gym/config.json")
@@ -308,7 +325,7 @@ func (manual) Run(context.Context, string) (string, error) { return "", ErrManua
 
 type cli struct {
 	name, bin, model string
-	args             []string
+	args, launcher   []string
 	timeout          time.Duration
 }
 
@@ -320,18 +337,18 @@ func (c *cli) Run(ctx context.Context, prompt string) (string, error) {
 	var cmd *exec.Cmd
 	switch c.name {
 	case "claude":
-		cmd = exec.CommandContext(ctx, c.bin, claudeArgs(c.bin, c.model)...)
+		cmd = toolCmd(ctx, c.launcher, c.bin, claudeArgs(c.launcher, c.bin, c.model)...)
 		cmd.Stdin = strings.NewReader(prompt)
 	case "opencode":
 		dir, err := opencodeWorkdir()
 		if err != nil {
 			return "", err
 		}
-		args, err := opencodeArgs(c.bin, dir, c.model)
+		args, err := opencodeArgs(c.launcher, c.bin, dir, c.model)
 		if err != nil {
 			return "", err
 		}
-		cmd = exec.CommandContext(ctx, c.bin, args...)
+		cmd = toolCmd(ctx, c.launcher, c.bin, args...)
 		cmd.Dir = dir
 		// opencode run waits for stdin to close. Version 2 reads stdin only when the
 		// command has no message argument.
@@ -348,7 +365,7 @@ func (c *cli) Run(ctx context.Context, prompt string) (string, error) {
 		text, sid, oerr := parseOpencode(out)
 		if sid != "" {
 			// Delete each call's session, so that the user's opencode history stays clean.
-			dropOpencodeSession(c.bin, cmd.Dir, sid)
+			dropOpencodeSession(c.launcher, c.bin, cmd.Dir, sid)
 		}
 		if oerr != nil {
 			return "", oerr
@@ -374,7 +391,7 @@ func (c *cli) Run(ctx context.Context, prompt string) (string, error) {
 			IsError        bool   `json:"is_error"`
 			TerminalReason string `json:"terminal_reason"`
 		}
-		if json.Unmarshal([]byte(strings.TrimSpace(out)), &env) == nil && env.Type == "result" {
+		if json.Unmarshal([]byte(lastJSONLine(out)), &env) == nil && env.Type == "result" {
 			if runErr != nil || env.IsError || env.Result == "" {
 				why := env.TerminalReason
 				if why == "" {
@@ -399,7 +416,26 @@ func (c *cli) Run(ctx context.Context, prompt string) (string, error) {
 		}
 		return "", fmt.Errorf("%s: %v: %s", c.name, runErr, detail)
 	}
+	if c.name == "cmd" {
+		switch {
+		case strings.TrimSpace(out) == "":
+			return "", fmt.Errorf("cmd: %s printed nothing. agent=cmd needs a command that reads the prompt on stdin and prints the reply. To start claude or opencode through a wrapper, set launcher instead", c.bin)
+		case strings.Count(out, "\x1b[") > 20:
+			return "", fmt.Errorf("cmd: %s printed terminal control codes, so it looks like an interactive program. To start claude or opencode through a wrapper, set launcher instead", c.bin)
+		}
+	}
 	return out, nil
+}
+
+// An interactive shell that runs a launcher alias can print its own lines before the reply.
+func lastJSONLine(out string) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if l := strings.TrimSpace(lines[i]); strings.HasPrefix(l, "{") {
+			return l
+		}
+	}
+	return strings.TrimSpace(out)
 }
 
 var (
@@ -407,9 +443,13 @@ var (
 	helpText string
 )
 
-func claudeArgs(bin, model string) []string {
+func claudeArgs(launcher []string, bin, model string) []string {
 	helpOnce.Do(func() {
-		out, _ := exec.Command(bin, "--help").CombinedOutput()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := toolCmd(ctx, launcher, bin, "--help")
+		cmd.Stdin = strings.NewReader("")
+		out, _ := cmd.CombinedOutput()
 		helpText = string(out)
 	})
 	has := func(flag string) bool { return strings.Contains(helpText, flag) }

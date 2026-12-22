@@ -659,8 +659,11 @@ func cmdDoctor(ctx context.Context, args []string) error {
 		model = "(the agent's default)"
 	}
 	fmt.Printf("agent: %s  model: %s  chunk %d bytes  merge passes %d  parallel %d\n", r.Name(), model, cfg.ChunkBytes, cfg.Passes, cfg.Parallel)
+	if len(cfg.Launcher) > 0 && (r.Name() == "claude" || r.Name() == "opencode") {
+		fmt.Printf("  started through the launcher: %s %s …\n", strings.Join(cfg.Launcher, " "), r.Name())
+	}
 	if r.Name() == "opencode" {
-		line, err := agent.OpencodeCommand(cfg.Model)
+		line, err := agent.OpencodeCommand(cfg)
 		if err != nil {
 			return err
 		}

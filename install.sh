@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-repo=medunes/gym
+repo=MedUnes/gym
 dir=${GYM_INSTALL_DIR:-$HOME/.local/bin}
 if [ -n "${GYM_VERSION:-}" ]; then
 	base=https://github.com/$repo/releases/download/v${GYM_VERSION#v}

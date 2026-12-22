@@ -13,12 +13,12 @@ gym reads Claude Code, opencode and Codex CLI sessions from disk, and chats from
 Linux and macOS:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/medunes/gym/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/MedUnes/gym/HEAD/install.sh | sh
 ```
 
 The script downloads the binary for your system, checks its SHA-256 sum and installs it to `~/.local/bin`. Set `GYM_INSTALL_DIR` to install somewhere else. Set `GYM_VERSION=0.10.4` to install a specific version.
 
-Windows: download `gym_windows_amd64.zip` or `gym_windows_arm64.zip` from the [releases](https://github.com/medunes/gym/releases) page. Put `gym.exe` in a folder on your `PATH`.
+Windows: download `gym_windows_amd64.zip` or `gym_windows_arm64.zip` from the [releases](https://github.com/MedUnes/gym/releases) page. Put `gym.exe` in a folder on your `PATH`.
 
 With Go 1.24 or later:
 
@@ -29,7 +29,7 @@ go install github.com/medunes/gym/cmd/gym@latest
 To check that a release archive came from this repository's release workflow:
 
 ```bash
-gh attestation verify gym_linux_amd64.tar.gz -R medunes/gym
+gh attestation verify gym_linux_amd64.tar.gz -R MedUnes/gym
 ```
 
 ## Start
@@ -80,8 +80,10 @@ gym reads only `conversations.json` from a Claude app export. When you edit a me
 | `claude` | The Claude Code CLI, called headless with `claude -p`. |
 | `opencode` | `opencode run` with gym's own agent definition. The agent has no tools, so the model only reads the text it gets. |
 | `api` | Any OpenAI-compatible endpoint, for example OpenRouter, vLLM, Ollama or LiteLLM. |
-| `cmd` | Any command that reads the prompt on stdin and writes the reply to stdout. |
+| `cmd` | Any command that reads the whole prompt on stdin and writes only the reply to stdout. A wrapper that starts `claude` or `opencode` does not do this: use `launcher`. |
 | `manual` | You, with any AI chat, by copy and paste. |
+
+launcher: if a wrapper starts your `claude` or `opencode`, run `gym config launcher wrapper`, then `gym config agent claude`. gym then runs `wrapper claude -p …` and keeps its own handling of that agent. A shell alias or function also works: gym runs it through your interactive shell.
 
 opencode: gym deletes each call's session after the call, so your opencode history stays clean. gym keeps opencode's own system prompt, because OpenCode Zen free models refuse a replaced one. `gym doctor` shows the exact command.
 
@@ -143,6 +145,7 @@ The prompts contain parts of your sessions. Paste them only into a service that 
 | `max_chunks` | `300` | most agent calls per scan |
 | `timeout_sec` | `900` | seconds per agent call |
 | `command` | | for `cmd`: the command and its arguments |
+| `launcher` | | a wrapper that starts `claude` or `opencode`, with its arguments |
 | `api_base` | | for `api`: the endpoint URL |
 | `api_model` | | for `api`: the model name |
 | `api_key_env` | `GYM_API_KEY` | for `api`: the variable that holds the key |

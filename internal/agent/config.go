@@ -29,6 +29,7 @@ type Config struct {
 	MaxChunks    int      `json:"max_chunks,omitempty"`
 	TimeoutSec   int      `json:"timeout_sec,omitempty"`
 	Command      []string `json:"command,omitempty"`
+	Launcher     []string `json:"launcher,omitempty"`
 	APIBase      string   `json:"api_base,omitempty"`
 	APIKeyEnv    string   `json:"api_key_env,omitempty"`
 	APIModel     string   `json:"api_model,omitempty"`
@@ -51,7 +52,8 @@ var Keys = []Key{
 	{"chunk_bytes", "90000", "transcript bytes per agent call"},
 	{"max_chunks", "300", "safety cap on agent calls per scan"},
 	{"timeout_sec", "900", "seconds per agent call"},
-	{"command", "", "for agent=cmd: the command (prompt on stdin, reply on stdout)"},
+	{"command", "", "for agent=cmd: a command that reads the prompt on stdin and prints the reply"},
+	{"launcher", "", "a wrapper that starts claude or opencode, for example: wrapper"},
 	{"api_base", "", "for agent=api: OpenAI-compatible URL, e.g. https://openrouter.ai/api/v1"},
 	{"api_model", "", "for agent=api: the model name at that endpoint"},
 	{"api_key_env", DefaultKeyEnv, "for agent=api: the environment variable holding the key (the key is never stored)"},
@@ -185,8 +187,8 @@ func SetConfig(key, value string) (string, error) {
 		}
 		switch value {
 		case "claude", "opencode":
-			if _, err := exec.LookPath(value); err != nil {
-				return "", fmt.Errorf("%s is not on PATH", value)
+			if _, err := exec.LookPath(value); err != nil && raw["launcher"] == nil {
+				return "", fmt.Errorf("%s is not on PATH. If a wrapper starts it, run `gym config launcher <wrapper>` first", value)
 			}
 		case "cmd", "manual", "api":
 		default:
@@ -195,7 +197,7 @@ func SetConfig(key, value string) (string, error) {
 		v = value
 	case "model":
 		agent, _ := raw["agent"].(string)
-		if err := CheckModel(agent, value); err != nil {
+		if err := CheckModel(agent, value, LoadConfig().Launcher); err != nil {
 			return "", err
 		}
 		v = value
@@ -219,20 +221,18 @@ func SetConfig(key, value string) (string, error) {
 			return "", fmt.Errorf("api_key_env is the NAME of an environment variable (e.g. OPENROUTER_API_KEY), not the key itself")
 		}
 		v = value
-	case "command":
-		var cmd []string
-		if strings.HasPrefix(value, "[") {
-			if err := json.Unmarshal([]byte(value), &cmd); err != nil {
-				return "", fmt.Errorf("command: %w", err)
-			}
-		} else {
-			cmd = strings.Fields(value)
-		}
-		if len(cmd) == 0 {
-			return "", errors.New("command is empty")
+	case "command", "launcher":
+		cmd, err := parseArgv(value)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", k.Name, err)
 		}
 		if _, err := exec.LookPath(cmd[0]); err != nil {
-			return "", fmt.Errorf("command %s is not on PATH", cmd[0])
+			if k.Name == "command" {
+				return "", fmt.Errorf("command %s is not on PATH", cmd[0])
+			}
+			if cmd, err = shellLauncher(cmd); err != nil {
+				return "", err
+			}
 		}
 		v, value = cmd, strings.Join(cmd, " ")
 	default:
@@ -269,11 +269,58 @@ func DetectAgent() string {
 	return ""
 }
 
+func parseArgv(value string) ([]string, error) {
+	var cmd []string
+	if strings.HasPrefix(value, "[") {
+		if err := json.Unmarshal([]byte(value), &cmd); err != nil {
+			return nil, err
+		}
+	} else {
+		cmd = strings.Fields(value)
+	}
+	if len(cmd) == 0 || cmd[0] == "" {
+		return nil, errors.New("it is empty")
+	}
+	return cmd, nil
+}
+
+// A launcher can be a shell alias or function. gym then runs it through the user's interactive shell.
+func shellLauncher(l []string) ([]string, error) {
+	sh := os.Getenv("SHELL")
+	notFound := fmt.Errorf("launcher %s is not on PATH, and your shell does not know it", l[0])
+	if sh == "" {
+		return nil, notFound
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, sh, "-ic", "type "+shellQuote(l[0]))
+	cmd.Stdin = strings.NewReader("")
+	out, err := cmd.Output()
+	if err != nil || !(strings.Contains(string(out), "alias") || strings.Contains(string(out), "function")) {
+		return nil, notFound
+	}
+	var q []string
+	for _, a := range l {
+		q = append(q, shellQuote(a))
+	}
+	if filepath.Base(sh) == "fish" {
+		return []string{sh, "-ic", strings.Join(q, " ") + " $argv"}, nil
+	}
+	return []string{sh, "-ic", strings.Join(q, " ") + ` "$@"`, "gym"}, nil
+}
+
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./=:@") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 var modelToken = regexp.MustCompile(`^[A-Za-z0-9._:/@#+-]+$`)
 
-func CheckModel(agent, model string) error {
+func CheckModel(agent, model string, launcher []string) error {
 	if agent == "" {
 		agent = DetectAgent()
 	}
@@ -286,7 +333,7 @@ func CheckModel(agent, model string) error {
 	if !strings.Contains(model, "/") {
 		return fmt.Errorf("opencode models are written provider/model, e.g. from `opencode models`")
 	}
-	list, err := OpencodeModels()
+	list, err := OpencodeModels(launcher)
 	if err != nil {
 		return fmt.Errorf("can't check the model: %w", err)
 	}
@@ -301,14 +348,18 @@ func CheckModel(agent, model string) error {
 	return fmt.Errorf("opencode doesn't list %q (see `opencode models`)", model)
 }
 
-func OpencodeModels() ([]string, error) {
-	path, err := exec.LookPath("opencode")
-	if err != nil {
-		return nil, errors.New("opencode is not on PATH")
+func OpencodeModels(launcher []string) ([]string, error) {
+	path := "opencode"
+	if len(launcher) == 0 {
+		p, err := exec.LookPath("opencode")
+		if err != nil {
+			return nil, errors.New("opencode is not on PATH")
+		}
+		path = p
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path, "models")
+	cmd := toolCmd(ctx, launcher, path, "models")
 	cmd.Stdin = strings.NewReader("")
 	out, err := cmd.Output()
 	if err != nil {

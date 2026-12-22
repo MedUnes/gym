@@ -71,7 +71,7 @@ func DefaultRunners(cfg agent.Config) []RunnerOpt {
 				m = cfg.APIModel
 			}
 			add("api", m)
-		case cfg.Agent == "cmd" || onPath(cfg.Agent):
+		case cfg.Agent == "cmd" || onPath(cfg.Agent) || len(cfg.Launcher) > 0:
 			add(cfg.Agent, cfg.Model)
 		}
 	}

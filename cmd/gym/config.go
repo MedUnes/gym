@@ -105,6 +105,19 @@ func cmdSetup() error {
 		if ans == "" {
 			ans = def
 		}
+		if (ans == "claude" || ans == "opencode") && !contains(found, ans) && len(cur.Launcher) == 0 {
+			l, err := a.ask(fmt.Sprintf("\n%s is not on PATH. If a wrapper starts it, enter the wrapper, for example: wrapper\n> ", ans))
+			if err != nil {
+				return err
+			}
+			if l != "" {
+				if _, err := agent.SetConfig("launcher", l); err != nil {
+					fmt.Println("  ", err)
+					continue
+				}
+				cur.Launcher = agent.LoadConfig().Launcher
+			}
+		}
 		if _, err := agent.SetConfig("agent", ans); err != nil {
 			fmt.Println("  ", err)
 			continue
@@ -202,7 +215,7 @@ func cmdSetup() error {
 
 func setupOpencodeModel(a asker, current string) error {
 	fmt.Println("\nreading `opencode models` …")
-	list, err := agent.OpencodeModels()
+	list, err := agent.OpencodeModels(agent.LoadConfig().Launcher)
 	if err != nil {
 		fmt.Println("  ", err, "— keeping opencode's default model")
 		return nil

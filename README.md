@@ -16,7 +16,7 @@ Linux and macOS:
 curl -fsSL https://raw.githubusercontent.com/MedUnes/gym/HEAD/install.sh | sh
 ```
 
-The script downloads the binary for your system, checks its SHA-256 sum and installs it to `~/.local/bin`. Set `GYM_INSTALL_DIR` to install somewhere else. Set `GYM_VERSION=0.10.4` to install a specific version.
+The script downloads the binary for your system, checks its SHA-256 sum and installs it to `~/.local/bin`. Set `GYM_INSTALL_DIR` to install somewhere else. Set `GYM_VERSION=0.2.0` to install a specific version.
 
 Windows: download `gym_windows_amd64.zip` or `gym_windows_arm64.zip` from the [releases](https://github.com/MedUnes/gym/releases) page. Put `gym.exe` in a folder on your `PATH`.
 

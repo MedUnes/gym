@@ -688,9 +688,12 @@ func cmdDoctor(ctx context.Context, args []string) error {
 	if r.Name() == "opencode" {
 		ver, line, err := agent.OpencodeCommand(ctx, cfg)
 		if err != nil {
+			if setup := (*agent.SetupError)(nil); errors.As(err, &setup) && setup.Detail != "" {
+				fmt.Printf("\n%s\nthis text is also in %s\n\n", setup.Detail, agent.DetailPath())
+			}
 			return err
 		}
-		fmt.Printf("  opencode %s, agent \"gym\" without tools. gym deletes the session after each call.\n  the same call by hand:\n  %s < /path/to/prompt.md\n", ver, line)
+		fmt.Printf("  %s, agent \"gym\" without tools. gym deletes the session after each call.\n  the same call by hand:\n  %s < /path/to/prompt.md\n", strings.TrimSpace("opencode "+ver), line)
 	}
 	if *ping {
 		reply, err := r.Run(ctx, `Reply with exactly this JSON and nothing else: {"ok":true}`)

@@ -163,15 +163,13 @@ func parseOpencode(out string) (string, string, error) {
 	return strings.TrimSpace(strings.Join(text, "\n")), sid, nil
 }
 
-func dropOpencodeSession(t tool, dir, sid string) {
+func dropOpencodeSession(t tool, sid string) {
 	if !safeSession.MatchString(sid) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := t.cmd(ctx, "session", "delete", sid)
-	cmd.Dir = dir
-	_ = cmd.Run()
+	_ = t.cmd(ctx, "session", "delete", sid).Run()
 }
 
 var safeSession = regexp.MustCompile(`^ses_[A-Za-z0-9_-]+$`)
@@ -250,15 +248,11 @@ func (c *cli) Run(ctx context.Context, prompt string) (string, error) {
 		cmd = t.cmd(ctx, t.claudeArgs(c.model)...)
 		cmd.Stdin = strings.NewReader(prompt)
 	case "opencode":
-		dir, err := opencodeWorkdir()
-		if err != nil {
-			return "", err
-		}
+		var err error
 		if t, err = findOpencode(ctx, c.launcher); err != nil {
 			return "", err
 		}
-		cmd = t.cmd(ctx, t.opencodeArgs(dir, c.model)...)
-		cmd.Dir = dir
+		cmd = t.cmd(ctx, t.opencodeArgs(c.model)...)
 		// opencode run waits for stdin to close. Version 2 reads stdin only when the
 		// command has no message argument.
 		cmd.Stdin = strings.NewReader(prompt)
@@ -277,7 +271,7 @@ func (c *cli) Run(ctx context.Context, prompt string) (string, error) {
 		text, sid, oerr := parseOpencode(out)
 		if sid != "" {
 			// Delete each call's session, so that the user's opencode history stays clean.
-			dropOpencodeSession(t, cmd.Dir, sid)
+			dropOpencodeSession(t, sid)
 		}
 		if oerr != nil {
 			return "", oerr
@@ -348,15 +342,6 @@ func lastJSONLine(out string) string {
 		}
 	}
 	return strings.TrimSpace(out)
-}
-
-// Without the help text, gym still runs claude, with the flags that every version has.
-func findClaude(ctx context.Context, launcher []string) tool {
-	t, err := findTool(ctx, launcher, "claude", []string{"--help"}, "--output-format")
-	if err != nil {
-		return tool{launcher: launcher, bin: "claude"}
-	}
-	return t
 }
 
 func (t tool) claudeArgs(model string) []string {

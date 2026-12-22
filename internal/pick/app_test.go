@@ -319,6 +319,24 @@ func TestHeadlessFallsBackToManual(t *testing.T) {
 	}
 }
 
+func TestErrorLines(t *testing.T) {
+	a, _, _ := newApp(t, []RunnerOpt{{Name: "opencode"}}, &agent.SetupError{Msg: "wrapper does not pass `run` to opencode"})
+	openLease(t, a)
+	key(a, "enter")
+	wait(t, a)
+	want := "✗ wrapper does not pass `run` to opencode · see `gym doctor` · a to retry"
+	if a.status != want || !strings.Contains(a.Render(80, 24), want) {
+		t.Fatalf("%q\n%s", a.status, a.Render(80, 24))
+	}
+	a.status = "✗ " + strings.Repeat("one word after the other ", 8) + "END"
+	for _, h := range []int{8, 10, 24} {
+		lines := strings.Split(a.Render(80, h), "\n")
+		if len(lines) > h || h == 24 && !strings.Contains(strings.Join(lines, "\n"), "END") {
+			t.Fatalf("%d rows: %d lines\n%s", h, len(lines), strings.Join(lines, "\n"))
+		}
+	}
+}
+
 func TestImportSettingsAndKeys(t *testing.T) {
 	a, _, _ := newApp(t, []RunnerOpt{{Name: "manual"}}, nil)
 	a.env.Exports = nil

@@ -106,7 +106,7 @@ gym reads only `conversations.json` from a Claude app export. When you edit a me
 | `cmd` | Any command that reads the whole prompt on stdin and writes only the reply to stdout. A wrapper that starts `claude` or `opencode` does not do this: use `launcher`. |
 | `manual` | You, with any AI chat, by copy and paste. |
 
-launcher: if a wrapper starts your `claude` or `opencode`, run `gym config launcher wrapper`, then `gym config agent claude`. gym then runs `wrapper claude -p …` and keeps its own handling of that agent. A shell alias or function also works: gym runs it through your interactive shell. Some wrappers read the agent's flags as their own. gym detects this and runs `wrapper claude -- -p …`.
+launcher: if a wrapper starts your `claude` or `opencode`, run `gym config launcher wrapper`, then `gym config agent claude`. gym then runs `wrapper claude -p …` and keeps its own handling of that agent. A shell alias or function also works: gym runs it through your interactive shell. gym finds out how the wrapper passes arguments, for example with `--`. If it cannot, `gym doctor` shows each attempt with its output. You can then set the full command up to the agent's arguments, for example `gym config launcher "wrapper opencode run --"`.
 
 opencode: gym deletes each call's session after the call, so your opencode history stays clean. gym keeps opencode's own system prompt, because OpenCode Zen free models refuse a replaced one. `gym doctor` prints the full command, ready to paste into a shell.
 
@@ -168,7 +168,7 @@ The prompts contain parts of your sessions. Paste them only into a service that 
 | `max_chunks` | `300` | most agent calls per scan |
 | `timeout_sec` | `900` | seconds per agent call |
 | `command` | | for `cmd`: the command and its arguments |
-| `launcher` | | a wrapper that starts `claude` or `opencode`, with its arguments |
+| `launcher` | | a wrapper that starts `claude` or `opencode`, with its arguments. If it names the agent, gym does not add the name. |
 | `api_base` | | for `api`: the endpoint URL |
 | `api_model` | | for `api`: the model name |
 | `api_key_env` | `GYM_API_KEY` | for `api`: the variable that holds the key |

@@ -473,7 +473,7 @@ func (a *App) writeLabs() {
 				err = fmt.Errorf("%s: %w", qi.Title, err)
 			}
 			res.err = err
-			if ctx.Err() != nil || agent.IsAuth(err) || agent.IsQuota(err) {
+			if setup := (*agent.SetupError)(nil); ctx.Err() != nil || agent.IsAuth(err) || agent.IsQuota(err) || errors.As(err, &setup) {
 				break
 			}
 		}

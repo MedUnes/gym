@@ -7,6 +7,7 @@ import (
 	"time"
 
 	kbind "github.com/charmbracelet/bubbles/key"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/medunes/gym/internal/agent"
 	"github.com/medunes/gym/internal/gymq"
@@ -113,18 +114,27 @@ func (a *App) Render(w, h int) string {
 func bar(s string, w int) string { return stBar.Render(fit(" "+s, w)) }
 
 func footer(lines []string, w, h int, status string, keys []kbind.Binding) []string {
-	for len(lines) < h-3 {
+	st := []string{status}
+	if room := h - 2 - len(lines); strings.HasPrefix(status, "✗") && room > 1 {
+		st = strings.Split(ansi.Wrap(status, max(1, w-2), ""), "\n")
+		if n := min(3, room); len(st) > n {
+			st = append(st[:n-1], strings.Join(st[n-1:], " "))
+		}
+	}
+	for len(lines) < h-2-len(st) {
 		lines = append(lines, "")
 	}
 	lines = append(lines, stDim.Render(fit(" "+strings.Repeat("─", max(0, w-2)), w)))
-	st := fit(" "+status, w)
-	switch {
-	case strings.HasPrefix(status, "✗"):
-		st = stBad.Render(st)
-	case strings.HasPrefix(status, "✓"):
-		st = stOK.Render(st)
+	for _, l := range st {
+		l = fit(" "+l, w)
+		switch {
+		case strings.HasPrefix(status, "✗"):
+			l = stBad.Render(l)
+		case strings.HasPrefix(status, "✓"):
+			l = stOK.Render(l)
+		}
+		lines = append(lines, l)
 	}
-	lines = append(lines, st)
 	return append(lines, helpLine(keys, w))
 }
 

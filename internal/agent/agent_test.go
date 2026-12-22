@@ -48,14 +48,35 @@ func TestClaudeEnvelope(t *testing.T) {
 	}
 }
 
-func fakeOpencode(t *testing.T, version, help, log, events string) {
+// The fake follows the parsers of opencode 1.19.6 and 2.5.1. Text after "--" is a message and starts an agent.
+func fakeOpencode(t *testing.T, version, flags, log, events string) {
 	t.Helper()
-	fakeBin(t, "opencode", `case "$1 $2" in
-"--version ") echo '`+version+`'; exit 0;;
-"run --help") echo '`+help+`'; exit 0;;
-"session delete") echo "deleted $3" >> `+log+`.del; exit 0;;
+	help := "opencode run [message..]\n\nrun opencode with a message\n\nOptions:\n"
+	root := "Commands:\n  opencode run [message..]  run opencode with a message\n\nOptions:\n      --agent  agent to use  [string]\n"
+	badModels, out := "opencode models [provider]\n", ">&2"
+	if strings.HasPrefix(version, "opencode v2") {
+		help = "DESCRIPTION\n  Run OpenCode with a message\n\nUSAGE\n  opencode run [flags] [<message...>]\n\nFLAGS\n"
+		root = "USAGE\n  opencode <subcommand> [flags] [<directory>]\n\nSUBCOMMANDS\n  run    Run OpenCode with a message\n\nERROR\n  Unrecognized flag: --format in command opencode\n"
+		badModels, out = "USAGE\n  opencode models [flags]\n\nERROR\n  Unrecognized flag: --gym-probe in command opencode models\n", ""
+	}
+	for _, f := range strings.Fields(flags) {
+		help += "      " + f + "  text  [string]\n"
+	}
+	dir := t.TempDir()
+	for name, text := range map[string]string{"help": help, "root": root, "models": badModels} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fakeBin(t, "opencode", `show() { cat `+dir+`/$1 `+out+`; exit 1; }
+case "$1" in
+--version) echo '`+version+`'; exit 0;;
+session) echo "deleted $3" >> `+log+`.del; exit 0;;
+models) [ "$2" = --gym-probe ] && show models; echo vendor/model-x; exit 0;;
+run) case "$*" in *" -- "*) ;; *gym-probe*|*--help*) show help;; esac;;
+*) show root;;
 esac
-{ echo "args: $*"; echo "cwd: $(pwd)"; echo "stdin:"; cat; } > `+log+`
+{ echo "args: $*"; echo "cwd: $(pwd)"; echo "stdin:"; cat; } >> `+log+`
 `+events)
 }
 

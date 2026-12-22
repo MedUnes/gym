@@ -657,7 +657,11 @@ func (a *App) finish(j jobResult) {
 	if a.runner != nil {
 		name = a.runner.Name
 	}
+	var setup *agent.SetupError
 	switch {
+	case errors.As(j.err, &setup):
+		a.status = "✗ " + setup.Msg + " · see `gym doctor` · a to retry"
+		a.runner = nil
 	case errors.Is(j.err, context.Canceled):
 		a.status = "stopped · the remaining prompts are ready for copy and paste (c/v), or a to resume"
 		a.runner = nil
@@ -669,7 +673,8 @@ func (a *App) finish(j jobResult) {
 		a.status = fmt.Sprintf("✗ %s %s (%s) · finish by copy and paste (c/v), or fix it and press a", name, what, oneLine(j.err.Error()))
 		a.runner, a.refused = nil, true
 	case j.err != nil:
-		a.status = "✗ " + oneLine(j.err.Error()) + " · c/v to finish by hand, a to retry"
+		msg, _, _ := strings.Cut(j.err.Error(), "\nretry:")
+		a.status = "✗ " + oneLine(msg) + " · c/v to finish by hand, a to retry"
 		a.runner = nil
 	case j.what == "author" && j.written > 1:
 		a.status = fmt.Sprintf("✓ %d labs written in %s · ⏎ opens one", j.written, tilde(filepath.Dir(filepath.Dir(j.path))))

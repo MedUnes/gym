@@ -391,6 +391,7 @@ func runChapters(ctx context.Context, dir string, meta *Meta, todo []int, r agen
 	var pend []Pending
 	var failed []string
 	var authErr error
+	var setupErr *agent.SetupError
 
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -416,7 +417,9 @@ func runChapters(ctx context.Context, dir string, meta *Meta, todo []int, r agen
 					authErr = err
 				}
 				cancel()
-			case err != nil && authErr != nil && cctx.Err() != nil:
+			case setupErr == nil && errors.As(err, &setupErr):
+				cancel()
+			case err != nil && (authErr != nil || setupErr != nil) && cctx.Err() != nil:
 
 			case errors.Is(err, agent.ErrManual):
 				pend = append(pend, Pending{chKey(i), filepath.Join(dir, "outbox", chKey(i)+".md")})
@@ -437,6 +440,9 @@ func runChapters(ctx context.Context, dir string, meta *Meta, todo []int, r agen
 		}
 		return pend, fmt.Errorf("%s %s, stopped at the first refusal (%v)\nfix: %s\nthen: gym scan --resume %s   (%d of %d chunks answered so far; they are kept)",
 			r.Name(), what, authErr, hint, dir, done, len(meta.Chunks))
+	}
+	if setupErr != nil {
+		return pend, fmt.Errorf("%w. `gym doctor` shows each attempt\nretry: gym scan --resume %s", setupErr, dir)
 	}
 	if len(failed) > 0 {
 		sort.Strings(failed)

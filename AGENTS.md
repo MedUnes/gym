@@ -18,7 +18,7 @@ gym turns AI-agent sessions into GYM.md labs. README.md describes what it does.
 - A GYM.md never mentions the reader's sessions or AI use. Do not weaken `gymq.Validate`.
 - `testdata/gym-sample.md` is the reference GYM.md. It must pass `gymq.ValidateFinal`. Check each fact before you change it.
 - When you change the output that a prompt asks for, increase the version in its first line, for example `<<gym:author v4>>`. Change the validators and the sample in the same commit.
-- Tests use fake agents written as POSIX shell scripts. Tests never use the network or a real agent.
+- Tests use fake agents written as POSIX shell scripts. A fake must answer like the real program: check its source or its output first. Tests never use the network or a real agent.
 - Add a dependency only when the standard library and the Charm libraries cannot do the job.
 - Scans hold user data. Send scan text only to the agent that the user configured.
 - Before you report a change as done, run the tests and look at the output that you changed.

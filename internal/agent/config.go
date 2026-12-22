@@ -349,18 +349,18 @@ func CheckModel(agent, model string, launcher []string) error {
 }
 
 func OpencodeModels(launcher []string) ([]string, error) {
-	path := "opencode"
-	if len(launcher) == 0 {
-		p, err := exec.LookPath("opencode")
-		if err != nil {
-			return nil, errors.New("opencode is not on PATH")
-		}
-		path = p
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd := toolCmd(ctx, launcher, path, "models")
-	cmd.Stdin = strings.NewReader("")
+	t := tool{bin: "opencode"}
+	if len(launcher) > 0 {
+		var err error
+		if t, err = findOpencode(ctx, launcher); err != nil {
+			return nil, err
+		}
+	} else if _, err := exec.LookPath("opencode"); err != nil {
+		return nil, errors.New("opencode is not on PATH")
+	}
+	cmd := t.cmd(ctx, "models")
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("opencode models: %v", err)

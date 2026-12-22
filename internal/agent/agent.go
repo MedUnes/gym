@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/medunes/gym/internal/paths"
@@ -164,105 +163,14 @@ func parseOpencode(out string) (string, string, error) {
 	return strings.TrimSpace(strings.Join(text, "\n")), sid, nil
 }
 
-type ocCLI struct {
-	major int
-	help  string
-	err   error
-}
-
-var (
-	ocMu    sync.Mutex
-	ocProbe = map[string]ocCLI{}
-	verRe   = regexp.MustCompile(`(\d+)\.\d+\.\d+`)
-)
-
-func toolCmd(ctx context.Context, launcher []string, bin string, args ...string) *exec.Cmd {
-	if len(launcher) == 0 {
-		return exec.CommandContext(ctx, bin, args...)
-	}
-	argv := append(append(append([]string{}, launcher[1:]...), bin), args...)
-	return exec.CommandContext(ctx, launcher[0], argv...)
-}
-
-func probeOpencode(launcher []string, bin string) ocCLI {
-	path := bin
-	if len(launcher) == 0 {
-		p, err := exec.LookPath(bin)
-		if err != nil {
-			return ocCLI{err: err}
-		}
-		path = p
-	}
-	key := strings.Join(append(append([]string{}, launcher...), path), "\x00")
-	ocMu.Lock()
-	defer ocMu.Unlock()
-	if p, ok := ocProbe[key]; ok {
-		return p
-	}
-	run := func(args ...string) string {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		cmd := toolCmd(ctx, launcher, path, args...)
-		cmd.Stdin = strings.NewReader("")
-		out, _ := cmd.CombinedOutput()
-		return string(out)
-	}
-	p := ocCLI{help: run("run", "--help")}
-	if m := verRe.FindStringSubmatch(run("--version")); m != nil {
-		fmt.Sscanf(m[1], "%d", &p.major)
-	}
-	for _, f := range []string{"--agent", "--format"} {
-		if !strings.Contains(p.help, f) {
-			p.err = fmt.Errorf("this opencode (%s) has no `run %s`: gym needs it to run opencode without tools, so it won't run it", strings.TrimSpace(run("--version")), f)
-		}
-	}
-	ocProbe[key] = p
-	return p
-}
-
-func opencodeArgs(launcher []string, bin, dir, model string) ([]string, error) {
-	p := probeOpencode(launcher, bin)
-	if p.err != nil {
-		return nil, p.err
-	}
-	args := []string{"run"}
-	if p.major < 2 {
-		args = append(args, "<<gym:call>>")
-	}
-	if strings.Contains(p.help, "--dir") {
-		args = append(args, "--dir", dir)
-	}
-	args = append(args, "--agent", "gym", "--format", "json")
-	if strings.Contains(p.help, "--title") {
-		args = append(args, "--title", "gym")
-	}
-	if strings.Contains(p.help, "--archived") {
-		args = append(args, "--archived")
-	}
-	if model != "" {
-		args = append(args, "--model", model)
-	}
-	return args, nil
-}
-
-func OpencodeCommand(c Config) (string, error) {
-	args, err := opencodeArgs(c.Launcher, "opencode", OpencodeDir(), c.Model)
-	if err != nil {
-		return "", err
-	}
-	line := strings.Join(append(append(append([]string{}, c.Launcher...), "opencode"), args...), " ")
-	return fmt.Sprintf("opencode %d.x: `%s` < prompt", probeOpencode(c.Launcher, "opencode").major, line), nil
-}
-
-func dropOpencodeSession(launcher []string, bin, dir, sid string) {
+func dropOpencodeSession(t tool, dir, sid string) {
 	if !safeSession.MatchString(sid) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := toolCmd(ctx, launcher, bin, "session", "delete", sid)
+	cmd := t.cmd(ctx, "session", "delete", sid)
 	cmd.Dir = dir
-	cmd.Stdin = strings.NewReader("")
 	_ = cmd.Run()
 }
 
@@ -335,20 +243,21 @@ func (c *cli) Run(ctx context.Context, prompt string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	var cmd *exec.Cmd
+	var t tool
 	switch c.name {
 	case "claude":
-		cmd = toolCmd(ctx, c.launcher, c.bin, claudeArgs(c.launcher, c.bin, c.model)...)
+		t = findClaude(ctx, c.launcher)
+		cmd = t.cmd(ctx, t.claudeArgs(c.model)...)
 		cmd.Stdin = strings.NewReader(prompt)
 	case "opencode":
 		dir, err := opencodeWorkdir()
 		if err != nil {
 			return "", err
 		}
-		args, err := opencodeArgs(c.launcher, c.bin, dir, c.model)
-		if err != nil {
+		if t, err = findOpencode(ctx, c.launcher); err != nil {
 			return "", err
 		}
-		cmd = toolCmd(ctx, c.launcher, c.bin, args...)
+		cmd = t.cmd(ctx, t.opencodeArgs(dir, c.model)...)
 		cmd.Dir = dir
 		// opencode run waits for stdin to close. Version 2 reads stdin only when the
 		// command has no message argument.
@@ -360,12 +269,15 @@ func (c *cli) Run(ctx context.Context, prompt string) (string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()
+	if errors.Is(runErr, exec.ErrWaitDelay) {
+		runErr = nil
+	}
 	out := stdout.String()
 	if c.name == "opencode" {
 		text, sid, oerr := parseOpencode(out)
 		if sid != "" {
 			// Delete each call's session, so that the user's opencode history stays clean.
-			dropOpencodeSession(c.launcher, c.bin, cmd.Dir, sid)
+			dropOpencodeSession(t, cmd.Dir, sid)
 		}
 		if oerr != nil {
 			return "", oerr
@@ -438,32 +350,27 @@ func lastJSONLine(out string) string {
 	return strings.TrimSpace(out)
 }
 
-var (
-	helpOnce sync.Once
-	helpText string
-)
+// Without the help text, gym still runs claude, with the flags that every version has.
+func findClaude(ctx context.Context, launcher []string) tool {
+	t, err := findTool(ctx, launcher, "claude", []string{"--help"}, "--output-format")
+	if err != nil {
+		return tool{launcher: launcher, bin: "claude"}
+	}
+	return t
+}
 
-func claudeArgs(launcher []string, bin, model string) []string {
-	helpOnce.Do(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		cmd := toolCmd(ctx, launcher, bin, "--help")
-		cmd.Stdin = strings.NewReader("")
-		out, _ := cmd.CombinedOutput()
-		helpText = string(out)
-	})
-	has := func(flag string) bool { return strings.Contains(helpText, flag) }
+func (t tool) claudeArgs(model string) []string {
 	args := []string{"-p", "--output-format", "json", "--max-turns", "2"}
 	if model != "" {
 		args = append(args, "--model", model)
 	}
-	if has("--no-session-persistence") {
+	if t.has("--no-session-persistence") {
 		args = append(args, "--no-session-persistence")
 	}
-	if has("--strict-mcp-config") {
+	if t.has("--strict-mcp-config") {
 		args = append(args, "--strict-mcp-config")
 	}
-	if has("--tools <") {
+	if t.has("--tools <") {
 		args = append(args, "--tools", "")
 	} else {
 		args = append(args, "--disallowedTools", "Bash", "Edit", "Write", "MultiEdit", "NotebookEdit",

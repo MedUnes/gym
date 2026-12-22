@@ -106,9 +106,9 @@ gym reads only `conversations.json` from a Claude app export. When you edit a me
 | `cmd` | Any command that reads the whole prompt on stdin and writes only the reply to stdout. A wrapper that starts `claude` or `opencode` does not do this: use `launcher`. |
 | `manual` | You, with any AI chat, by copy and paste. |
 
-launcher: if a wrapper starts your `claude` or `opencode`, run `gym config launcher wrapper`, then `gym config agent claude`. gym then runs `wrapper claude -p …` and keeps its own handling of that agent. A shell alias or function also works: gym runs it through your interactive shell.
+launcher: if a wrapper starts your `claude` or `opencode`, run `gym config launcher wrapper`, then `gym config agent claude`. gym then runs `wrapper claude -p …` and keeps its own handling of that agent. A shell alias or function also works: gym runs it through your interactive shell. Some wrappers read the agent's flags as their own. gym detects this and runs `wrapper claude -- -p …`.
 
-opencode: gym deletes each call's session after the call, so your opencode history stays clean. gym keeps opencode's own system prompt, because OpenCode Zen free models refuse a replaced one. `gym doctor` shows the exact command.
+opencode: gym deletes each call's session after the call, so your opencode history stays clean. gym keeps opencode's own system prompt, because OpenCode Zen free models refuse a replaced one. `gym doctor` prints the full command, ready to paste into a shell.
 
 api: gym sends each prompt to `<api_base>/chat/completions`. The key comes from the environment variable named in `api_key_env`. gym never stores the key. A 401 stops the scan with a sign-in message. gym retries rate limits and server errors.
 

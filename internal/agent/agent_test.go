@@ -19,6 +19,7 @@ func fakeBin(t *testing.T, name, script string) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	tools = map[string]tool{}
 }
 
 func TestClaudeEnvelope(t *testing.T) {
@@ -130,7 +131,7 @@ func TestOpencodeErrors(t *testing.T) {
 	}
 
 	fakeOpencode(t, "0.9.0", "--format", log, okEvents)
-	if _, err := r.Run(context.Background(), "p"); err == nil || !strings.Contains(err.Error(), "won't run it") {
+	if _, err := r.Run(context.Background(), "p"); err == nil || err.Error() != "opencode 0.9.0 has no --agent, so gym cannot run it without tools" {
 		t.Fatalf("missing --agent must refuse: %v", err)
 	}
 }

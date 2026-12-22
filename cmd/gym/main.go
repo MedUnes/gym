@@ -686,11 +686,11 @@ func cmdDoctor(ctx context.Context, args []string) error {
 		fmt.Printf("  started through the launcher: %s %s …\n", strings.Join(cfg.Launcher, " "), r.Name())
 	}
 	if r.Name() == "opencode" {
-		line, err := agent.OpencodeCommand(cfg)
+		ver, line, err := agent.OpencodeCommand(ctx, cfg)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("  %s\n  from %s (agent \"gym\": no tools); each call's session is deleted after\n", line, agent.OpencodeDir())
+		fmt.Printf("  opencode %s, agent \"gym\" without tools. gym deletes the session after each call.\n  the same call by hand:\n  %s < /path/to/prompt.md\n", ver, line)
 	}
 	if *ping {
 		reply, err := r.Run(ctx, `Reply with exactly this JSON and nothing else: {"ok":true}`)

@@ -1,12 +1,12 @@
 # gym
 
-gym reads your AI-agent sessions and finds the skills that you let the agent do for you. For each skill that you choose, it writes GYM.md: a short lab that you do by hand, without AI.
+gym reads your AI-agent sessions and shows what you worked on: the main areas, the time in each one, and the parts that the agent did for you. For each topic that you choose, it writes GYM.md: a short lab that you do by hand, without AI.
 
-![gym: from your sessions to a GYM.md lab](docs/demo.gif)
+![gym: from a long session to a map of its topics and a GYM.md lab](docs/demo.gif)
 
 The demo uses a scripted agent, so the scan takes seconds. `make demo` records it again from the real binary.
 
-gym reads Claude Code, opencode and Codex CLI sessions from disk, and chats from a Claude app export. It reads the full history, including the parts before each compaction. Your agent of choice does the analysis. You answer yes or no to each proposed gym.
+gym reads Claude Code, opencode and Codex CLI sessions from disk, and chats from a Claude app export. It reads the full history, including the parts before each compaction. Your agent of choice does the analysis. gym suggests labs, and you choose.
 
 ## Install
 
@@ -51,15 +51,38 @@ Run `gym` in a terminal.
 | Screen | What it shows | Keys |
 |---|---|---|
 | Sessions | Every session that gym can read: date, type, title, size and scan state | `/` filter, space select, Enter open or plan, `i` import, `s` settings, `q` quit |
-| Plan | Who answers the prompts, and the estimated calls and tokens | ↑↓ choose, Enter start, Esc back |
-| Scan | Each step, the proposed gyms and the GYM.md | Enter copy or paste, `a` let the agent finish, `y`/`n` decide, `r` write again, Esc back |
+| Plan | Who answers the prompts, your focus, and the estimated calls and tokens | ↑↓ choose, `f` focus, Enter start, Esc back |
+| Steps | Each agent call or paste, and each lab | Enter copy, paste or open, `a` let the agent finish, `r` write again, Esc back |
+| Map | What you worked on, before gym writes a lab | ↑↓ move, space tick, Enter write the ticked labs, `f` focus, `o` open a lab, Esc back |
 | GYM.md | The lab, rendered, with variants, hints and answers folded | Tab next folded part, Enter open it, Esc back |
 
 The mouse wheel scrolls. Ctrl+Z suspends gym. gym keeps all progress on disk, so you can quit at any time.
 
+Open a scanned session to see its map again. A scan from an older gym version also gets a map. Press `f` there to group its topics into areas.
+
 With an agent, the steps run by themselves. Esc stops the agent and keeps the finished steps. If the agent refuses a call, for example when you are signed out or out of quota, the remaining steps wait for copy and paste.
 
 By hand, press Enter on a step to copy its prompt. Paste the prompt into any AI chat and copy the whole reply. Press Enter again: gym checks the reply and accepts it or tells you what to fix. The clipboard tool can be `wl-copy`, `xclip`, `xsel` or `pbcopy`.
+
+## The map
+
+After a scan, gym shows the map and waits for you. It writes no lab before you press Enter.
+
+| Part | Meaning |
+|---|---|
+| Main areas | One to four subjects that the session was about, each with its concepts |
+| Other topics | Work outside the main areas |
+| Share, time | The part of the scanned work, and the estimated time |
+| Gap | High: the agent did most of the thinking. Low: you did. |
+| Lab | Why gym suggests a lab: `main area`, `blind spot` or `your focus` |
+
+The lines at the bottom describe the row at the cursor: the lab, when you worked on the topic, and who made the decisions.
+
+gym ticks its suggestions, so Enter is enough. It takes the main areas first, because one lab on an area covers several concepts. One place goes to the blind spot: a topic with a gap that the other labs do not cover. A main area that you handle well gets a harder lab. Tick any other row to add it.
+
+The time is an estimate from the message timestamps. Each message counts for the nearest topic, and a pause counts for five minutes at most. Without timestamps, gym counts messages.
+
+A focus tells gym which topics you want, for example `raft, tls handshake`. Set it on the Plan screen, on the map, or with `gym scan --focus "raft, tls handshake"`. Topics that match get labs first, and the map still shows the rest. When the session has nothing on a topic, the map says so. A new focus on a finished scan repeats only the merge passes.
 
 ## Where gym finds sessions
 
@@ -103,29 +126,29 @@ gym config agent manual
 
 In the interface, use Enter to copy and paste, as described above. Without the interface, gym writes each prompt to `~/gym/scans/<id>/outbox/<key>.md`. Save each reply with the same name in `~/gym/scans/<id>/inbox/`. Then run `gym scan --resume --agent manual`. gym rejects a bad reply and writes `<key>.error.txt` next to it.
 
-After a yes, the GYM.md needs two more replies. gym writes them to `~/gym/work/<id>/outbox/author.md` and `polish.md`.
+Each lab that you choose needs two more replies. gym writes them to `~/gym/work/<id>/outbox/author.md` and `polish.md`.
 
 The prompts contain parts of your sessions. Paste them only into a service that may see that work.
 
 ## Inside an agent: /gym
 
-`gym install` adds a `/gym` command to opencode and Claude Code. The agent then answers the same prompts and asks you yes or no at the end. gym applies the same checks and the same scoring as in headless mode.
+`gym install` adds a `/gym` command to opencode and Claude Code. The agent then answers the same prompts, shows the map and asks which labs you want. gym applies the same checks and the same scoring as in headless mode.
 
 ## Commands
 
 | Command | Does |
 |---|---|
-| `gym` | Opens the interface. Without a terminal, it asks yes or no for each pending gym. |
-| `gym scan [SRC...]` | Scans sessions, then asks yes or no for each proposed gym. |
+| `gym` | Opens the interface. Without a terminal, it asks yes or no for each suggested lab. |
+| `gym scan [SRC...]` | Scans sessions, prints the map, then asks yes or no for each suggested lab. |
 | `gym import EXPORT...` | Copies a Claude app export into `~/gym/exports`. |
 | `gym sessions [EXPORT...]` | Lists the sessions that gym can read. |
-| `gym status` | Lists scans, proposals and gyms. |
+| `gym status` | Lists scans, suggested labs and written labs. |
 | `gym setup` | Sets the agent, the model and the scan window. |
 | `gym config [KEY [VALUE]]` | Shows each setting and its source, or sets one. `default` removes a setting. |
 | `gym doctor [--ping]` | Checks agents, session stores and the `/gym` command. |
 | `gym install`, `gym uninstall` | Adds or removes the `/gym` command. |
 
-`gym scan` flags change the settings for one run: `--since 14d`, `--agent A`, `--model M`, `--passes N`. `--resume` continues the latest scan, and `--resume DIR` continues a given scan. `--dry-run` shows the plan and calls no agent. Add `--show` to print the text that each call would get.
+`gym scan` flags change the settings for one run: `--since 14d`, `--agent A`, `--model M`, `--passes N`. `--focus "TOPICS"` names the topics that you want. `--resume` continues the latest scan, and `--resume DIR` continues a given scan. `--dry-run` shows the plan and calls no agent. Add `--show` to print the text that each call would get.
 
 `SRC` is an opencode session id, a Claude Code session id, a `.jsonl` or `.jsonl.zst` file, an opencode export file, or a Claude app export. `export.zip#<uuid>` selects one chat.
 
@@ -140,7 +163,7 @@ The prompts contain parts of your sessions. Paste them only into a service that 
 | `since` | `14d` | scan window when you name no sessions |
 | `passes` | `3` | merge passes per scan |
 | `parallel` | `3` | agent calls at the same time |
-| `max_proposals` | `3` | gyms proposed per scan |
+| `max_proposals` | `5` | most labs that gym suggests per scan |
 | `chunk_bytes` | `90000` | transcript bytes per agent call |
 | `max_chunks` | `300` | most agent calls per scan |
 | `timeout_sec` | `900` | seconds per agent call |
@@ -157,9 +180,10 @@ The settings file is `~/gym/config.json`. `GYM_HOME` moves all of gym's files. `
 
 1. Read. gym reads the sessions and numbers every message. It splits each session at its compactions and cuts the parts into chunks.
 2. Extract. One agent call per chunk lists episodes: a concept, and how you took part. The evidence includes who brought the concept up, who decided, how you reacted to failures, and whether you checked the result.
-3. Merge. By default, three separate passes group the episodes into skills. gym keeps only the skills that the passes agree on.
-4. Score. gym computes mastery per skill across all scans, without a model. Active work raises it. Passive delegation lowers it. Deliberate delegation does not count as a gap. By default, each scan proposes at most 3 gyms.
-5. Write. After a yes, one call writes a draft lab. A second call edits it with the [humanizer](https://github.com/blader/humanizer) skill by Siqi Chen. gym then checks the result and writes GYM.md to `~/gym/gyms/`.
+3. Merge. By default, three separate passes group the episodes into skills, and the skills into main areas. gym trusts a skill only when at least half of the passes find it. A less certain skill stays on the map but does not change your mastery.
+4. Score. gym computes the share, the time and the mastery of each topic, without a model. Mastery covers all scans. Active work raises it. Passive delegation lowers it. Deliberate delegation does not count as a gap.
+5. Choose. gym shows the map with its suggestions, and you tick the labs that you want.
+6. Write. One call writes a draft lab. The lab for an area needs most of the area's concepts in one task. A second call edits the draft with the [humanizer](https://github.com/blader/humanizer) skill by Siqi Chen. gym then checks the result and writes GYM.md to `~/gym/gyms/`.
 
 gym keeps every prompt and every accepted reply under `~/gym/scans/<id>/`. You can resume a scan and audit each step. A new scan of the same session replaces its old evidence.
 
@@ -184,6 +208,7 @@ Scans contain your prompts and command output. gym creates `~/gym/scans` with mo
 
 ## Limits
 
+- The areas, the topics and the gap come from a model's reading of your session. The share and the time depend on them.
 - gym reads Codex sessions and opencode 2.x storage as described by test fixtures. Compare the counts in `gym doctor` with your own sessions.
 - The `api` agent is tested only against a local test endpoint.
 - The tests do not run on Windows. CI builds and vets gym on Windows.

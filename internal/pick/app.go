@@ -98,6 +98,7 @@ const (
 	screenScan
 	screenView
 	screenSettings
+	screenMap
 )
 
 type row struct {
@@ -114,6 +115,7 @@ type plan struct {
 	est      map[string]scan.Estimate
 	opts     []RunnerOpt
 	choice   int
+	focus    string
 	err      error
 }
 
@@ -125,10 +127,11 @@ type input struct {
 }
 
 type jobResult struct {
-	what string
-	res  *scan.Result
-	path string
-	err  error
+	what    string
+	res     *scan.Result
+	path    string
+	written int
+	err     error
 }
 
 type App struct {
@@ -154,6 +157,14 @@ type App struct {
 	scur, stop int
 	copied     map[string]bool
 	runner     *RunnerOpt
+	refused    bool
+
+	mp         *scan.Map
+	mrows      []topicRow
+	mcur, mtop int
+	mapFrom    int
+	ticks      map[string]bool
+	labs       map[string]*gymq.Item
 
 	job     chan jobResult
 	cancel  context.CancelFunc
@@ -163,6 +174,7 @@ type App struct {
 
 	doc       []mdBlock
 	docName   string
+	docFrom   int
 	docTop    int
 	docFocus  int
 	docHeads  []int
@@ -291,6 +303,8 @@ func (a *App) Key(k tui.Key) {
 		a.keyView(k)
 	case screenSettings:
 		a.keySettings(k)
+	case screenMap:
+		a.keyMap(k)
 	}
 }
 
@@ -412,7 +426,11 @@ func (a *App) keySessions(k tui.Key) {
 			return
 		}
 		if sc, ok := a.index[s.ID]; ok {
+			a.refused = false
 			a.openScan(sc.Dir)
+			if a.screen == screenScan && a.meta.Done && !a.writing() {
+				a.openMap(screenSessions)
+			}
 			return
 		}
 		a.openPlan([]source.Info{*s})
@@ -477,6 +495,8 @@ func (a *App) keyPlan(k tui.Key) {
 		p.choice = (p.choice + len(p.opts) - 1) % len(p.opts)
 	case k.Name == "down" || k.Name == "right" || k.Name == "tab" || isRune(k, 'j'):
 		p.choice = (p.choice + 1) % len(p.opts)
+	case isRune(k, 'f') && p.err == nil:
+		a.input = &input{label: "topics to favour (optional): ", value: p.focus, done: func(v string) { p.focus = v }}
 	case k.Name == "enter" && p.err == nil:
 		a.startScan(p.opts[p.choice])
 	}
@@ -493,7 +513,14 @@ func (a *App) startScan(opt RunnerOpt) {
 		a.status = "✗ " + err.Error()
 		return
 	}
+	if a.plan.focus != "" {
+		if err := scan.SetFocus(dir, a.plan.focus); err != nil {
+			a.status = "✗ " + err.Error()
+			return
+		}
+	}
 	a.sel = map[string]bool{}
+	a.refused = false
 	a.remember(opt)
 	if opt.Name == "manual" {
 		a.runner = nil
@@ -531,6 +558,15 @@ func (a *App) openScan(dir string) {
 	a.status = "c copy prompt · v paste reply · a let an agent do the rest"
 }
 
+func (a *App) writing() bool {
+	for _, r := range a.srows {
+		if r.kind == "write" && r.item.Status == "authoring" {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *App) refresh() {
 	steps, meta, err := scan.Steps(a.dir)
 	if err != nil {
@@ -543,13 +579,12 @@ func (a *App) refresh() {
 	for _, s := range steps {
 		a.srows = append(a.srows, row{kind: "step", step: s})
 	}
+	if meta.Done {
+		a.srows = append(a.srows, row{kind: "map"})
+	}
 	if q, err := gymq.Load(); err == nil {
 		for _, it := range q.Items {
-			if it.Scan != meta.ID {
-				continue
-			}
-			a.srows = append(a.srows, row{kind: "decide", item: it})
-			if it.Status == "authoring" || it.Status == "done" {
+			if it.Scan == meta.ID && (it.Status == "authoring" || it.Status == "done") {
 				a.srows = append(a.srows, row{kind: "write", item: it})
 			}
 		}
@@ -561,11 +596,12 @@ func (a *App) refresh() {
 
 func (a *App) next() {
 	for i, r := range a.srows {
-		if r.kind == "step" && r.step.State != "answered" || r.kind == "decide" && r.item.Status == "pending" || r.kind == "write" && r.item.Status == "authoring" {
+		if r.kind == "step" && r.step.State != "answered" || r.kind == "write" && r.item.Status == "authoring" {
 			a.scur = i
 			return
 		}
 	}
+	a.scur = max(0, len(a.srows)-1)
 }
 
 func (a *App) startJob(what string, run func(ctx context.Context, w io.Writer) jobResult) {
@@ -631,18 +667,31 @@ func (a *App) finish(j jobResult) {
 			what = "is out of quota"
 		}
 		a.status = fmt.Sprintf("✗ %s %s (%s) · finish by copy and paste (c/v), or fix it and press a", name, what, oneLine(j.err.Error()))
-		a.runner = nil
+		a.runner, a.refused = nil, true
 	case j.err != nil:
 		a.status = "✗ " + oneLine(j.err.Error()) + " · c/v to finish by hand, a to retry"
 		a.runner = nil
+	case j.what == "author" && j.written > 1:
+		a.status = fmt.Sprintf("✓ %d labs written in %s · ⏎ opens one", j.written, tilde(filepath.Dir(filepath.Dir(j.path))))
 	case j.what == "author":
 		a.status = "✓ GYM.md written: " + tilde(j.path) + " · ⏎ opens it"
-	case j.res != nil && len(j.res.Proposals) == 0:
-		a.status = fmt.Sprintf("✓ done: %d episodes, %d skills, nothing worth a gym here", j.res.Episodes, j.res.Skills)
 	case j.res != nil:
-		a.status = fmt.Sprintf("✓ done: %d proposed · y or n on each", len(j.res.Proposals))
+		a.scanned(j.res)
+		return
 	}
 	a.next()
+}
+
+func (a *App) scanned(res *scan.Result) {
+	if res.Map == nil || res.Skills == 0 {
+		a.status = fmt.Sprintf("✓ done: %d episodes, no topic worth a lab here", res.Episodes)
+		return
+	}
+	if a.screen == screenScan {
+		a.openMap(screenScan)
+		return
+	}
+	a.status = "✓ scan done"
 }
 
 func (a *App) keyScan(k tui.Key) {
@@ -687,14 +736,9 @@ func (a *App) keyScan(k tui.Key) {
 		case isRune(k, 'v'):
 			a.pasteStep(r.step)
 		}
-	case "decide":
-		switch {
-		case isRune(k, 'y'):
-			a.decide(r.item, true)
-		case isRune(k, 'n'):
-			a.decide(r.item, false)
-		case k.Name == "enter" && r.item.Status == "done":
-			a.open(r.item.GymPath)
+	case "map":
+		if k.Name == "enter" || isRune(k, 'm') {
+			a.openMap(screenScan)
 		}
 	case "write":
 		switch {
@@ -722,12 +766,14 @@ func (a *App) autopilot() {
 			continue
 		}
 		o := o
-		a.runner = &o
-		for _, r := range a.srows {
-			if r.kind == "write" && r.item.Status == "authoring" {
-				a.writeGym(r.item)
-				return
-			}
+		a.runner, a.refused = &o, false
+		if a.writing() {
+			a.writeLabs()
+			return
+		}
+		if a.meta.Done {
+			a.openMap(screenScan)
+			return
 		}
 		a.runScan()
 		return
@@ -812,11 +858,8 @@ func (a *App) pasteStep(s scan.Step) {
 	switch {
 	case err != nil:
 		a.status = "✗ " + err.Error()
-	case res != nil && len(res.Proposals) == 0:
-		a.status = fmt.Sprintf("✓ done: %d episodes, %d skills, nothing worth a gym here", res.Episodes, res.Skills)
 	case res != nil:
-		a.status = fmt.Sprintf("✓ done: %d proposed · y or n on each", len(res.Proposals))
-		a.next()
+		a.scanned(res)
 	case len(pend) > 0:
 		a.status = fmt.Sprintf("✓ %s accepted · next: %s (c to copy)", s.Key, pend[0].Key)
 		a.next()
@@ -838,44 +881,6 @@ func (a *App) load(id string) (*gymq.Queue, *gymq.Item, *profile.Profile, error)
 	return q, it, prof, err
 }
 
-func (a *App) decide(it *gymq.Item, yes bool) {
-	if it.Status != "pending" {
-		a.status = "already decided"
-		return
-	}
-	q, qi, prof, err := a.load(it.ID)
-	if err != nil {
-		a.status = "✗ " + err.Error()
-		return
-	}
-	if !yes {
-		qi.Status = "rejected"
-		prof.Reject(qi.Key)
-		if err := prof.Save(); err == nil {
-			err = q.Save()
-		}
-		a.refresh()
-		a.status = "noted: no gym for " + qi.Title
-		a.next()
-		return
-	}
-	if a.runner != nil {
-		qi.Status = "authoring"
-		_ = q.Save()
-		a.refresh()
-		a.writeGym(qi)
-		return
-	}
-	_, err = gymq.AcceptTo(a.env.Ctx, q, qi, a.manual(), prof, io.Discard)
-	a.refresh()
-	if err != nil && !errors.Is(err, gymq.ErrPending) {
-		a.status = "✗ " + err.Error()
-		return
-	}
-	a.next()
-	a.status = "GYM.md draft prompt ready · ⏎ copies it, ⏎ again with the AI's reply · a lets an agent write it"
-}
-
 func (a *App) rewrite(it *gymq.Item) {
 	q, qi, prof, err := a.load(it.ID)
 	if err != nil {
@@ -886,10 +891,12 @@ func (a *App) rewrite(it *gymq.Item) {
 	for _, st := range []string{"author.md", "polish.md"} {
 		delete(a.copied, filepath.Join(gymq.WorkDir(qi.ID), "outbox", st))
 	}
-	if s := prof.Skills[qi.Key]; s != nil && s.Accepted > 0 {
-		s.Accepted--
-		_ = prof.Save()
+	for _, k := range qi.SkillKeys() {
+		if s := prof.Skills[k]; s != nil && s.Accepted > 0 {
+			s.Accepted--
+		}
 	}
+	_ = prof.Save()
 	qi.Status = "authoring"
 	if err := q.Save(); err != nil {
 		a.status = "✗ " + err.Error()
@@ -897,7 +904,7 @@ func (a *App) rewrite(it *gymq.Item) {
 	}
 	a.refresh()
 	if a.runner != nil {
-		a.writeGym(qi)
+		a.writeLabs()
 		return
 	}
 	_, err = gymq.AcceptTo(a.env.Ctx, q, qi, a.manual(), prof, io.Discard)
@@ -907,24 +914,6 @@ func (a *App) rewrite(it *gymq.Item) {
 		return
 	}
 	a.status = "GYM.md draft prompt rebuilt · ⏎ copies it, ⏎ again with the AI's reply"
-}
-
-func (a *App) writeGym(it *gymq.Item) {
-	opt := *a.runner
-	r, err := a.env.Runner(a.env.Cfg, opt.Name, opt.Model)
-	if err != nil {
-		a.status = "✗ " + err.Error()
-		return
-	}
-	id := it.ID
-	a.startJob("writing GYM.md with "+opt.Label(), func(ctx context.Context, w io.Writer) jobResult {
-		q, qi, prof, err := a.load(id)
-		if err != nil {
-			return jobResult{what: "author", err: err}
-		}
-		path, err := gymq.AcceptTo(ctx, q, qi, r, prof, w)
-		return jobResult{what: "author", path: path, err: err}
-	})
 }
 
 func (a *App) pasteAuthor(it *gymq.Item) {
@@ -960,6 +949,10 @@ func (a *App) pasteAuthor(it *gymq.Item) {
 		a.status = "✗ " + err.Error()
 	default:
 		a.status = "✓ GYM.md written: " + tilde(path) + " · ⏎ opens it"
+		if a.writing() {
+			a.next()
+			a.status = "✓ GYM.md written: " + tilde(path) + " · ⏎ copies the prompt for the next lab"
+		}
 	}
 }
 
@@ -975,6 +968,9 @@ func (a *App) open(path string) {
 	if err != nil {
 		a.status = "✗ " + err.Error()
 		return
+	}
+	if a.screen != screenView {
+		a.docFrom = a.screen
 	}
 	a.doc, a.docName, a.docTop, a.docFocus, a.screen = parseMD(gymq.Normalize(string(b))), path, 0, 0, screenView
 	a.mdCache = nil
@@ -993,7 +989,7 @@ func (a *App) folds() int {
 func (a *App) keyView(k tui.Key) {
 	switch {
 	case k.Name == "esc" || k.Name == "left" || isRune(k, 'q') || isRune(k, 'h'):
-		a.screen = screenScan
+		a.screen = a.docFrom
 	case k.Name == "tab" || isRune(k, 'n'):
 		if n := a.folds(); n > 0 {
 			a.docFocus = (a.docFocus + 1) % n

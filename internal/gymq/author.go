@@ -87,8 +87,12 @@ func AuthorPrompt(it *Item) string {
 	if len(it.Stuck) > 0 {
 		stuck = strings.Join(it.Stuck, "; ")
 	}
+	covers := it.Title
+	if len(it.Covers) > 0 {
+		covers = strings.Join(it.Covers, "; ")
+	}
 	return prompts.Author(prompts.AuthorFields{Title: it.Title, Sentence: it.Sentence, Domain: it.Domain,
-		Level: it.Level, Shape: it.Shape, Stuck: stuck, Evidence: it.Evidence})
+		Level: it.Level, Shape: it.Shape, Stuck: stuck, Covers: covers, Evidence: it.Evidence})
 }
 
 var ErrPending = errors.New("author prompt pending")
@@ -197,7 +201,9 @@ func AcceptTo(ctx context.Context, q *Queue, it *Item, r agent.Runner, prof *pro
 		return "", err
 	}
 	it.Status, it.GymPath = "done", path
-	prof.Accept(it.Key)
+	for _, k := range it.SkillKeys() {
+		prof.Accept(k)
+	}
 	if err := prof.Save(); err != nil {
 		return "", err
 	}

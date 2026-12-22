@@ -52,11 +52,25 @@ type Skill struct {
 	Shape       string   `json:"shape"`
 	StuckPoints []string `json:"stuck_points"`
 	Episodes    []string `json:"episodes"`
+	Focus       bool     `json:"focus,omitempty"`
 }
 
+type Area struct {
+	Key      string   `json:"key"`
+	Title    string   `json:"title"`
+	Sentence string   `json:"sentence"`
+	Domain   string   `json:"domain"`
+	Skills   []string `json:"skills"`
+	Focus    bool     `json:"focus,omitempty"`
+}
+
+const MaxAreas = 4
+
 type MergeAnswer struct {
-	Skills  []Skill  `json:"skills"`
-	Dropped []string `json:"dropped"`
+	Skills       []Skill  `json:"skills"`
+	Areas        []Area   `json:"areas,omitempty"`
+	Dropped      []string `json:"dropped"`
+	FocusMissing []string `json:"focus_missing,omitempty"`
 }
 
 func pick(v string, allowed []string, def string, field string, warns *[]string) string {
@@ -160,7 +174,7 @@ func ParseMerge(raw []byte, known map[string]bool) (MergeAnswer, error) {
 	if a.Skills == nil {
 		return a, fmt.Errorf(`reply has no "skills" array`)
 	}
-	used := map[string]bool{}
+	used, keys := map[string]bool{}, map[string]bool{}
 	var out []Skill
 	for _, s := range a.Skills {
 		s.Key = Slug(s.Key)
@@ -187,11 +201,54 @@ func ParseMerge(raw []byte, known map[string]bool) (MergeAnswer, error) {
 			}
 		}
 		s.StuckPoints = sp
-		if s.Key == "" || s.Title == "" || s.Sentence == "" || len(s.Episodes) == 0 {
+		if s.Key == "" || s.Title == "" || s.Sentence == "" || len(s.Episodes) == 0 || keys[s.Key] {
 			continue
 		}
+		keys[s.Key] = true
 		out = append(out, s)
 	}
 	a.Skills = out
+	a.Areas = parseAreas(a.Areas, keys)
+	if len(out) > 0 && len(a.Areas) == 0 {
+		return a, fmt.Errorf(`reply has no "areas" that name keys from "skills"`)
+	}
+	var missing []string
+	for _, m := range a.FocusMissing {
+		if m = clip(m, 60); m != "" && len(missing) < 6 {
+			missing = append(missing, m)
+		}
+	}
+	a.FocusMissing = missing
 	return a, nil
+}
+
+func parseAreas(in []Area, skills map[string]bool) []Area {
+	var out []Area
+	used, keys := map[string]bool{}, map[string]bool{}
+	for _, ar := range in {
+		if len(out) == MaxAreas {
+			break
+		}
+		if ar.Key = Slug(ar.Key); ar.Key == "" {
+			ar.Key = Slug(ar.Title)
+		}
+		if skills[ar.Key] || keys[ar.Key] {
+			ar.Key = strings.TrimRight(ar.Key[:min(len(ar.Key), 35)], "-") + "-area"
+		}
+		ar.Title, ar.Sentence, ar.Domain = clip(ar.Title, 60), clip(ar.Sentence, 200), clip(ar.Domain, 40)
+		var members []string
+		for _, k := range ar.Skills {
+			if k = Slug(k); skills[k] && !used[k] {
+				used[k] = true
+				members = append(members, k)
+			}
+		}
+		ar.Skills = members
+		if ar.Key == "" || ar.Title == "" || len(members) == 0 {
+			continue
+		}
+		keys[ar.Key] = true
+		out = append(out, ar)
+	}
+	return out
 }

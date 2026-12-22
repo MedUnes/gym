@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,7 +72,7 @@ func fakeAI(prompt string) string {
 			ids = append(ids, m[1])
 		}
 		b, _ := json.Marshal(ids)
-		return `{"skills":[{"key":"tenancy-notice-periods","title":"Notice periods in tenancy law","sentence":"Work out the valid notice period from the law, not the contract.","domain":"law","shape":"whole","stuck_points":[],"episodes":` + string(b) + `}],"dropped":[]}`
+		return `{"skills":[{"key":"tenancy-notice-periods","title":"Notice periods in tenancy law","sentence":"Work out the valid notice period from the law, not the contract.","domain":"law","shape":"whole","stuck_points":[],"episodes":` + string(b) + `}],"areas":[{"key":"tenancy","title":"Tenancy law","sentence":"Handle a notice.","domain":"law","skills":["tenancy-notice-periods"]}],"dropped":[]}`
 	case "author":
 		return "```markdown\n" + sampleMD + "\n```"
 	case "polish":
@@ -82,13 +83,13 @@ func fakeAI(prompt string) string {
 
 type fakeRunner struct {
 	err   error
-	calls *int
+	calls *atomic.Int32
 }
 
 func (fakeRunner) Name() string { return "fake" }
 func (f fakeRunner) Run(ctx context.Context, p string) (string, error) {
 	if f.calls != nil {
-		*f.calls++
+		f.calls.Add(1)
 	}
 	if f.err != nil {
 		return "", f.err
@@ -96,14 +97,14 @@ func (f fakeRunner) Run(ctx context.Context, p string) (string, error) {
 	return fakeAI(p), nil
 }
 
-func newApp(t *testing.T, opts []RunnerOpt, runErr error) (*App, string, *int) {
+func newApp(t *testing.T, opts []RunnerOpt, runErr error) (*App, string, *atomic.Int32) {
 	t.Helper()
 	t.Setenv("GYM_HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("GYM_OPENCODE_DB", filepath.Join(t.TempDir(), "none.db"))
 	clip := filepath.Join(t.TempDir(), "clipboard")
 	t.Setenv("GYM_CLIPBOARD_FILE", clip)
-	calls := 0
+	var calls atomic.Int32
 	a := New(Env{
 		Ctx: context.Background(), Cfg: agent.LoadConfig(), Clip: tui.DetectClipboard(), Exports: []string{export},
 		Runners: func(agent.Config) []RunnerOpt { return opts },
@@ -186,10 +187,22 @@ func TestManualWalkthrough(t *testing.T) {
 	keys(a, "c")
 	os.WriteFile(clip, []byte(fakeAI(clipboard(t, clip))), 0o600)
 	keys(a, "v")
-	if !strings.Contains(a.status, "proposed") {
-		t.Fatalf("after merge: %q", a.status)
+	if a.screen != screenMap || !strings.Contains(a.status, "1 lab ticked") {
+		t.Fatalf("after merge: screen %d %q", a.screen, a.status)
 	}
-	keys(a, "y")
+	if s := a.Render(110, 30); !strings.Contains(s, "[x] ● Notice periods in tenancy law") || !strings.Contains(s, "main area") || !strings.Contains(s, "high") {
+		t.Fatalf("map:\n%s", s)
+	}
+	keys(a, " ")
+	key(a, "enter")
+	if a.screen != screenMap || !strings.Contains(a.status, "nothing is ticked") {
+		t.Fatalf("no choice, no lab: %q", a.status)
+	}
+	keys(a, " ")
+	key(a, "enter")
+	if a.screen != screenScan || !strings.Contains(a.status, "draft prompts ready") {
+		t.Fatalf("chosen: screen %d %q", a.screen, a.status)
+	}
 	key(a, "enter")
 	key(a, "enter")
 	if !strings.Contains(a.status, "copy its whole reply, then press ⏎") {
@@ -225,7 +238,7 @@ func TestManualWalkthrough(t *testing.T) {
 		t.Fatalf("rewrite: %q", a.status)
 	}
 	key(a, "enter")
-	if !strings.Contains(clipboard(t, clip), "<<gym:author v3>>") {
+	if !strings.Contains(clipboard(t, clip), "<<gym:author v4>>") {
 		t.Fatal("⏎ copies the rebuilt draft prompt")
 	}
 	os.WriteFile(clip, []byte(fakeAI("<<gym:author")), 0o600)
@@ -269,10 +282,20 @@ func TestHeadlessRun(t *testing.T) {
 		t.Fatalf("running screen:\n%s", s)
 	}
 	wait(t, a)
-	if !strings.Contains(a.status, "proposed") || *calls != 4 {
-		t.Fatalf("after run: %q, %d calls", a.status, *calls)
+	if a.screen != screenMap || len(a.ticks) != 1 || calls.Load() != 4 {
+		t.Fatalf("after run: %q, %d calls", a.status, calls.Load())
 	}
-	keys(a, "y")
+	keys(a, "f")
+	keys(a, "deposits")
+	key(a, "enter")
+	if !a.Busy() {
+		t.Fatalf("a new focus runs the grouping again: %q", a.status)
+	}
+	wait(t, a)
+	if a.screen != screenMap || a.mp.Focus != "deposits" || calls.Load() != 7 {
+		t.Fatalf("focus costs the three merge passes only: %d calls, %+v", calls.Load(), a.mp)
+	}
+	key(a, "enter")
 	wait(t, a)
 	if !strings.Contains(a.status, "GYM.md written") {
 		t.Fatalf("headless GYM.md: %q", a.status)

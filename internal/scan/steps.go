@@ -58,7 +58,7 @@ func Steps(dir string) ([]Step, *Meta, error) {
 		add(chKey(c.Index), "extract", label)
 	}
 	for i := 0; i < meta.Samples; i++ {
-		label := "group the episodes into skills"
+		label := "group the episodes into topics"
 		if meta.Samples > 1 {
 			label += fmt.Sprintf(" (pass %d of %d)", i+1, meta.Samples)
 		}

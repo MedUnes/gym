@@ -46,7 +46,7 @@ func fit(s string, n int) string {
 
 func listRow(cur bool, plain, styled string, w int) string {
 	if cur {
-		return stCursor.Render("›" + fit(plain, w-1))
+		return stCursor.Render("›" + fit(ansi.Strip(plain), w-1))
 	}
 	return " " + fit(styled, w-1)
 }
@@ -66,8 +66,9 @@ func kb(keys, desc string) kbind.Binding {
 var (
 	helpSessions = []kbind.Binding{kb("↑↓", "move"), kb("/", "filter"), kb("space", "select"), kb("⏎", "open or plan"), kb("n", "new scan"), kb("i", "import"), kb("s", "settings"), kb("q", "quit")}
 	helpPlanErr  = []kbind.Binding{kb("esc", "back")}
-	helpPlan     = []kbind.Binding{kb("↑↓", "choose"), kb("⏎", "start"), kb("esc", "back")}
-	helpScan     = []kbind.Binding{kb("⏎", "copy prompt, then paste reply"), kb("c", "copy prompt"), kb("v", "paste reply"), kb("a", "agent does the rest"), kb("y/n", "decide"), kb("r", "rewrite GYM.md"), kb("esc", "back")}
+	helpMap      = []kbind.Binding{kb("↑↓", "move"), kb("space", "tick"), kb("⏎", "write ticked labs"), kb("f", "focus"), kb("o", "open lab"), kb("esc", "back")}
+	helpPlan     = []kbind.Binding{kb("↑↓", "choose"), kb("f", "focus"), kb("⏎", "start"), kb("esc", "back")}
+	helpScan     = []kbind.Binding{kb("⏎", "copy prompt, then paste reply"), kb("c", "copy prompt"), kb("v", "paste reply"), kb("a", "agent does the rest"), kb("r", "rewrite GYM.md"), kb("esc", "back")}
 	helpRunning  = []kbind.Binding{kb("esc", "stops the agent (finished steps are kept)")}
 	helpView     = []kbind.Binding{kb("↑↓/pgup/pgdn", "scroll"), kb("tab", "next hidden part"), kb("⏎", "open or close it"), kb("esc", "back")}
 	helpSettings = []kbind.Binding{kb("↑↓", "move"), kb("⏎", "edit"), kb("esc", "back")}

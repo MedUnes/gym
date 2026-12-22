@@ -45,6 +45,13 @@ func human(n int64) string {
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
+func count(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
 func scroll(cur, top *int, visible int) {
 	if visible < 1 {
 		visible = 1
@@ -89,6 +96,8 @@ func (a *App) Render(w, h int) string {
 		lines = a.renderView(w, h)
 	case screenSettings:
 		lines = a.renderSettings(w, h)
+	case screenMap:
+		lines = a.renderMap(w, h)
 	}
 	for len(lines) < h {
 		lines = append(lines, "")
@@ -178,7 +187,7 @@ func (a *App) renderSessions(w, h int) []string {
 
 func (a *App) renderPlan(w, h int) []string {
 	p := a.plan
-	lines := []string{bar(fmt.Sprintf("plan a scan of %d session(s)", len(p.sessions)), w), ""}
+	lines := []string{bar("plan a scan of "+count(len(p.sessions), "session"), w), ""}
 	for i, s := range p.sessions {
 		if i == 6 {
 			lines = append(lines, stDim.Render(fit(fmt.Sprintf("   … and %d more", len(p.sessions)-6), w)))
@@ -199,15 +208,20 @@ func (a *App) renderPlan(w, h int) []string {
 		}
 		lines = append(lines, listRow(i == p.choice, mark+o.Label(), mark+o.Label(), w))
 	}
+	focus := "none · f adds topics that you want labs on"
+	if p.focus != "" {
+		focus = p.focus
+	}
+	lines = append(lines, "", stHead.Render(fit(" focus (optional)", w)), fit("   "+focus, w))
 	e := p.estimate()
 	lines = append(lines, "", stHead.Render(fit(" estimate", w)))
-	lines = append(lines, fit(fmt.Sprintf("   %d session(s) with something to read · %s of transcript", p.found, human(int64(p.bytes))), w))
+	lines = append(lines, fit("   "+count(p.found, "session")+" to read · "+human(int64(p.bytes))+" of transcript", w))
 	if p.opts[p.choice].Name == "manual" {
-		lines = append(lines, fit(fmt.Sprintf("   %d pastes (%d extract + 1 merge), then 1 more per gym you accept", e.Calls, e.Calls-e.Passes), w))
+		lines = append(lines, fit(fmt.Sprintf("   %d pastes (%d extract + 1 merge), then 2 more per lab that you choose", e.Calls, e.Calls-e.Passes), w))
 	} else {
 		lines = append(lines, fit(fmt.Sprintf("   %d agent calls (%d extract + %d merge passes)", e.Calls, e.Calls-e.Passes, e.Passes), w))
 	}
-	lines = append(lines, fit(fmt.Sprintf("   %s tokens in · %s out · %s more per gym you accept (± 25%%)", kTok(e.InTokens), kTok(e.OutTokens), kTok(e.PerGymTokens)), w))
+	lines = append(lines, fit(fmt.Sprintf("   %s tokens in · %s out · %s more per lab that you choose (± 25%%)", kTok(e.InTokens), kTok(e.OutTokens), kTok(e.PerGymTokens)), w))
 	return footer(lines, w, h, a.status, helpPlan)
 }
 
@@ -226,7 +240,7 @@ func (a *App) renderScan(w, h int) []string {
 	lines = append(lines, stDim.Render(fit(sub, w)))
 	visible := h - 6
 	scroll(&a.scur, &a.stop, visible)
-	spin := a.spinner()
+	spin, busy := a.spinner(), false
 	for i := a.stop; i < len(a.srows) && i < a.stop+visible; i++ {
 		r := a.srows[i]
 		var name, what, state string
@@ -245,10 +259,8 @@ func (a *App) renderScan(w, h int) []string {
 			case a.copied[r.step.Prompt]:
 				state, st = "⧗ copy the AI's reply, then ⏎", stAsk
 			}
-		case "decide":
-			name, what = "decide", r.item.Title+" · "+r.item.Sentence
-			state = map[string]string{"pending": "? y / n", "rejected": "✗ no", "authoring": "✓ yes", "done": "✓ yes"}[r.item.Status]
-			st = map[string]lipglossStyle{"pending": stAsk, "rejected": stBad, "authoring": stOK, "done": stOK}[r.item.Status]
+		case "map":
+			name, what, state = "map", "what you worked on, and the labs to write", "⏎ opens it"
 		case "write":
 			stage, prompt, _ := gymq.Stage(r.item.ID)
 			name, what = "write", "GYM.md draft for "+r.item.Title
@@ -259,8 +271,10 @@ func (a *App) renderScan(w, h int) []string {
 			switch {
 			case r.item.Status == "done":
 				name, state, what, st = "write", "✓ written", tilde(r.item.GymPath), stOK
+			case a.running != "" && !busy:
+				state, st, busy = spin+" agent writing", stBusy, true
 			case a.running != "":
-				state, st = spin+" agent writing", stBusy
+				state = "  next"
 			case a.copied[prompt]:
 				state, st = "⧗ copy the AI's reply, then ⏎", stAsk
 			}
@@ -273,7 +287,7 @@ func (a *App) renderScan(w, h int) []string {
 	}
 	status, keys := a.status, helpScan
 	if a.running != "" {
-		status = fmt.Sprintf("%s %s · %s", spin, a.running, time.Since(a.started).Round(time.Second))
+		status = fmt.Sprintf("%s %s · %s", spin, a.running, a.elapsed())
 		if l := a.log.last(); l != "" {
 			status += " · " + l
 		}

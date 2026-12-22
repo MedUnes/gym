@@ -160,18 +160,31 @@ func (p *Profile) Record(key, title, domain, session string, o Obs) {
 	s.Sessions[session] = o
 }
 
-func (p *Profile) Mastery(key string) (float64, float64) {
-	s := p.Skills[key]
-	if s == nil {
-		return 0.5, 0
+func (p *Profile) Forget(session string) {
+	for k, s := range p.Skills {
+		delete(s.Sessions, session)
+		if len(s.Sessions) == 0 && s.Rejected == 0 && s.Accepted == 0 {
+			delete(p.Skills, k)
+		}
 	}
-	a, b := 0.0, 0.0
-	for _, o := range s.Sessions {
-		a += o.Alpha
-		b += o.Beta
-	}
-	return (1 + a) / (2 + a + b), a + b
 }
+
+func (p *Profile) Totals(key string) (alpha, beta float64) {
+	if s := p.Skills[key]; s != nil {
+		for _, o := range s.Sessions {
+			alpha += o.Alpha
+			beta += o.Beta
+		}
+	}
+	return alpha, beta
+}
+
+func (p *Profile) Mastery(key string) (float64, float64) {
+	a, b := p.Totals(key)
+	return MasteryFrom(a, b), a + b
+}
+
+func MasteryFrom(alpha, beta float64) float64 { return (1 + alpha) / (2 + alpha + beta) }
 
 func (p *Profile) Interest(key string) float64 {
 	s := p.Skills[key]
@@ -222,4 +235,8 @@ func Level(mastery float64) string {
 		return "standard"
 	}
 	return "stretch"
+}
+
+func Gap(mastery float64) string {
+	return map[string]string{"guided": "high", "standard": "medium", "stretch": "low"}[Level(mastery)]
 }

@@ -1,4 +1,4 @@
-<<gym:author v3>>
+<<gym:author v4>>
 Write GYM.md: a short lab sheet that an adult professional works through by hand, without AI,
 to build one skill and keep it. The skill can be from any domain. Write in English unless the
 background is clearly in another language.
@@ -12,6 +12,7 @@ Do not use any tools. Reply with the Markdown file only, starting with "# ".
 - Level: {{LEVEL}}
 - Shape: {{SHAPE}}
 - Sub-steps that were hard: {{STUCK}}
+- Concepts to cover: {{COVERS}}
 
 ## Background (for calibration only: never copy it, never refer to it)
 {{EVIDENCE}}
@@ -19,6 +20,8 @@ Do not use any tools. Reply with the Markdown file only, starting with "# ".
 ## What the sheet must do
 1. Give one realistic task in the same domain, smaller than real work, with its own invented
    system, data or case. The same mechanism must decide the outcome. No trivia, no quiz on names.
+   When "Concepts to cover" names several concepts, design one task that cannot be solved without
+   most of them. Do not write one separate step per concept.
 2. The reader attempts first. The task must not name the key ideas or the answer. Hints and
    answers go only in the folded "Hints" and "Answers" blocks at the end.
 3. Level:

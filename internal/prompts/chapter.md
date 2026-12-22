@@ -1,11 +1,12 @@
-<<gym:chapter v1>>
+<<gym:chapter v2>>
 You are analysing one chunk of a recorded work session between a HUMAN and an AI agent.
 The session can be about anything: software, infrastructure, data, writing, research, law,
 design, finance. Do not assume a domain; read it from the transcript.
 
 Your job: find the episodes where the human worked with a transferable skill or concept,
-and extract evidence about how involved the HUMAN was. A later step decides, from this
-evidence across many sessions, which skills the human delegated without learning them.
+and extract evidence about how involved the HUMAN was. A later step uses the episodes twice:
+to show what the session was mainly about, and to show where the human has gaps. So report the
+main work of the chunk also when the human handled it well.
 
 Do not use any tools. Everything you need is below. Reply with JSON only.
 
@@ -28,8 +29,9 @@ outside this project and this organisation.
 - Good: "how naive timestamps are interpreted when data is serialised", "which costs a funder allows as direct vs indirect", "how a certificate chain is validated by a client".
 - Too broad: "Python", "budgeting", "networking".
 - Too narrow: "fix line 42 of export.py", project or company names, ticket numbers.
-Return 0 to 8 episodes. Skip chit-chat and trivia. Merge repeated work on the same concept
-within this chunk into one episode.
+Return 0 to 8 episodes. Start with the concepts that take up most of the chunk, then add side
+topics. Skip chit-chat and trivia. Merge repeated work on the same concept within this chunk into
+one episode.
 
 ## Fields (use exactly these values)
 - concept: short noun phrase as above.
@@ -48,7 +50,8 @@ within this chunk into one episode.
   - engagement: the human's involvement over the chunk: "rising", "flat", "falling".
 - absorbed_failures: number of failures on this concept the agent resolved without the human asking about them or pushing back.
 - stuck: true if the human got stuck on a specific sub-step more than once.
-- refs: message numbers (#N) that support this episode.
+- refs: message numbers (#N) where the work on this concept happens. Include the first and the last
+  one, and one in each stretch between them. gym estimates the time per topic from them.
 - quotes: up to 3 short verbatim quotes (max 200 characters each) from USER lines, with their ref. Empty if the human said nothing about it.
 
 Judge only from evidence in this chunk. If unsure, pick the more conservative value

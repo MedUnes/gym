@@ -29,17 +29,20 @@ func Chapter(chunk string) string {
 	return strings.Replace(chapter, "{{CHUNK}}", chunk, 1)
 }
 
-func Merge(profile, episodes string) string {
-	return strings.NewReplacer("{{PROFILE}}", profile, "{{EPISODES}}", episodes).Replace(merge)
+func Merge(profile, episodes, focus string) string {
+	if focus == "" {
+		focus = "(none)"
+	}
+	return strings.NewReplacer("{{PROFILE}}", profile, "{{EPISODES}}", episodes, "{{FOCUS}}", focus).Replace(merge)
 }
 
 type AuthorFields struct {
-	Title, Sentence, Domain, Level, Shape, Stuck, Evidence string
+	Title, Sentence, Domain, Level, Shape, Stuck, Covers, Evidence string
 }
 
 func Author(f AuthorFields) string {
 	return strings.NewReplacer("{{TITLE}}", f.Title, "{{SENTENCE}}", f.Sentence, "{{DOMAIN}}", f.Domain,
-		"{{LEVEL}}", f.Level, "{{SHAPE}}", f.Shape, "{{STUCK}}", f.Stuck, "{{EVIDENCE}}", f.Evidence).Replace(author)
+		"{{LEVEL}}", f.Level, "{{SHAPE}}", f.Shape, "{{STUCK}}", f.Stuck, "{{COVERS}}", f.Covers, "{{EVIDENCE}}", f.Evidence).Replace(author)
 }
 
 func Polish(draft string) string {

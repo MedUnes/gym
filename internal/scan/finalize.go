@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/medunes/gym/internal/agent"
 	"github.com/medunes/gym/internal/evidence"
 	"github.com/medunes/gym/internal/gymq"
+	"github.com/medunes/gym/internal/paths"
 	"github.com/medunes/gym/internal/profile"
 	"github.com/medunes/gym/internal/source"
 )
@@ -88,45 +88,98 @@ func denyTokens(meta *Meta) []string {
 	return out
 }
 
-func finalize(dir string, meta *Meta, eps []evidence.Episode, prof *profile.Profile, cfg agent.Config) (*Result, error) {
-	merges, err := loadMerges(dir, meta.Samples)
+type state struct {
+	meta *Meta
+	eps  []evidence.Episode
+	byID map[string]evidence.Episode
+	ms   []evidence.MergeAnswer
+	base evidence.MergeAnswer
+	act  activity
+	prof *profile.Profile
+	q    *gymq.Queue
+}
+
+func loadState(dir string, meta *Meta) (*state, error) {
+	st := &state{meta: meta, byID: map[string]evidence.Episode{}}
+	var err error
+	if st.eps, err = loadEpisodes(dir, meta); err != nil {
+		return nil, err
+	}
+	for _, e := range st.eps {
+		st.byID[e.ID] = e
+	}
+	if st.prof, err = profile.Load(paths.Profile()); err != nil {
+		return nil, err
+	}
+	if st.q, err = gymq.Load(); err != nil {
+		return nil, err
+	}
+	if len(st.eps) > 0 {
+		if st.ms, err = loadMerges(dir, meta.Samples); err != nil {
+			return nil, err
+		}
+		st.base = st.ms[basePass(st.ms)]
+	}
+	msgs, err := loadMessages(dir)
 	if err != nil {
 		return nil, err
 	}
-	byID := map[string]evidence.Episode{}
-	for _, e := range eps {
-		byID[e.ID] = e
+	st.act = measure(msgs, meta.Chunks, st.eps)
+	return st, nil
+}
+
+func (st *state) members(s evidence.Skill) []evidence.Episode {
+	var out []evidence.Episode
+	for _, id := range s.Episodes {
+		out = append(out, st.byID[id])
 	}
-	var scored []Scored
-	for _, s := range merges[0].Skills {
-		match := 1
-		for _, other := range merges[1:] {
-			for _, t := range other.Skills {
-				if jaccard(s.Episodes, t.Episodes) >= 0.5 {
-					match++
-					break
-				}
+	return out
+}
+
+func (st *state) confidence(s evidence.Skill) float64 {
+	match := 0
+	for _, m := range st.ms {
+		for _, t := range m.Skills {
+			if jaccard(s.Episodes, t.Episodes) >= 0.5 {
+				match++
+				break
 			}
 		}
-		sc := Scored{Skill: s, Confidence: float64(match) / float64(len(merges))}
-		var members []evidence.Episode
-		bySession := map[string][]evidence.Episode{}
-		for _, id := range s.Episodes {
-			e := byID[id]
-			members = append(members, e)
-			bySession[e.Session] = append(bySession[e.Session], e)
-		}
-		if sc.Confidence < minConfidence {
-			sc.Reason = "unstable across merge passes"
-			scored = append(scored, sc)
+	}
+	return float64(match) / float64(len(st.ms))
+}
+
+func (st *state) record() error {
+	for _, s := range st.meta.Sources {
+		st.prof.Forget(s.Agent + ":" + s.ID)
+	}
+	for _, s := range st.base.Skills {
+		if st.confidence(s) < minConfidence {
 			continue
 		}
-		for sess, es := range bySession {
-			prof.Record(s.Key, s.Title, s.Domain, sess, profile.Contribution(es))
+		bySession := map[string][]evidence.Episode{}
+		for _, e := range st.members(s) {
+			bySession[e.Session] = append(bySession[e.Session], e)
 		}
-		sc.Mastery, sc.Weight = prof.Mastery(s.Key)
-		sc.Interest = prof.Interest(s.Key)
-		sc.Value = profile.Value(members)
+		for sess, es := range bySession {
+			st.prof.Record(s.Key, s.Title, s.Domain, sess, profile.Contribution(es))
+		}
+	}
+	return st.prof.Save()
+}
+
+func (st *state) score() []Scored {
+	var out []Scored
+	for _, s := range st.base.Skills {
+		sc := Scored{Skill: s, Confidence: st.confidence(s)}
+		if sc.Confidence < minConfidence {
+			sc.Reason = "unstable across merge passes"
+			out = append(out, sc)
+			continue
+		}
+		sc.Mastery, sc.Weight = st.prof.Mastery(s.Key)
+		sc.Interest = st.prof.Interest(s.Key)
+		sc.Value = profile.Value(st.members(s))
 		sc.Score = sc.Value * (1 - sc.Mastery) * sc.Interest * sc.Confidence
 		switch {
 		case sc.Mastery >= maxMastery:
@@ -134,63 +187,67 @@ func finalize(dir string, meta *Meta, eps []evidence.Episode, prof *profile.Prof
 		case sc.Score < minScore:
 			sc.Reason = "low score"
 		}
-		scored = append(scored, sc)
+		out = append(out, sc)
 	}
-	if err := prof.Save(); err != nil {
-		return nil, err
-	}
-	sort.SliceStable(scored, func(i, j int) bool { return scored[i].Score > scored[j].Score })
-	q, err := gymq.Load()
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
+	return out
+}
+
+func (st *state) build(limit int) *Map {
+	return buildMap(st.meta, st.eps, st.base, st.score(), st.act, st.prof, st.q, limit)
+}
+
+func finalize(dir string, meta *Meta, cfg agent.Config) (*Result, error) {
+	st, err := loadState(dir, meta)
 	if err != nil {
 		return nil, err
 	}
-	res := &Result{Episodes: len(eps), Skills: len(scored)}
+	if err := st.record(); err != nil {
+		return nil, err
+	}
+	m := st.build(cfg.MaxProposals)
+	res := &Result{Episodes: len(st.eps), Skills: len(st.base.Skills), Map: m}
 	deny := denyTokens(meta)
-	for i := range scored {
-		sc := &scored[i]
-		if sc.Reason != "" || len(res.Proposals) >= cfg.MaxProposals {
+	st.q.DropPending(meta.ID)
+	owner := map[string]*Topic{}
+	for _, t := range m.Suggested() {
+		it := newItem(m, t, st.byID, 1, deny)
+		if !st.q.Upsert(it) {
 			continue
 		}
-		it := &gymq.Item{ID: gymq.NewID(sc.Key, meta.ID), Key: sc.Key, Title: sc.Title, Sentence: sc.Sentence,
-			Domain: sc.Domain, Shape: sc.Shape, Level: profile.Level(sc.Mastery), Stuck: sc.StuckPoints,
-			Evidence: evidenceText(sc, byID), Deny: deny, Score: sc.Score, Confidence: sc.Confidence,
-			Mastery: sc.Mastery, Value: sc.Value, Interest: sc.Interest, Scan: meta.ID,
-			Created: time.Now().UTC().Format(time.RFC3339), Status: "pending"}
-		if q.Upsert(it) {
-			sc.Proposed = true
-			res.Proposals = append(res.Proposals, it)
-		} else {
-			sc.Reason = "already turned into a gym recently"
+		res.Proposals = append(res.Proposals, it)
+		for _, k := range t.Skills {
+			owner[k] = t
 		}
 	}
-	if err := q.Save(); err != nil {
+	if err := st.q.Save(); err != nil {
+		return nil, err
+	}
+	scored := st.score()
+	for i := range scored {
+		sc := &scored[i]
+		if t := owner[sc.Key]; t != nil {
+			sc.Proposed = true
+			sc.Reason = ""
+			if t.Key != sc.Key {
+				sc.Reason = "part of the lab on: " + t.Title
+			}
+		}
+	}
+	if err := writeJSON(filepath.Join(dir, "map.json"), m); err != nil {
 		return nil, err
 	}
 	return res, writeJSON(filepath.Join(dir, "result.json"), scored)
 }
 
-func evidenceText(sc *Scored, byID map[string]evidence.Episode) string {
-	var b strings.Builder
-	sessions := map[string]bool{}
-	for _, id := range sc.Episodes {
-		sessions[byID[id].Session] = true
+func writeEpisode(b *strings.Builder, e evidence.Episode) {
+	f := e.Features
+	fmt.Fprintf(b, "- %s: %s (introduced by %s; decided by %s; on failure: %s; questions: %s; absorbed failures: %d%s)\n",
+		e.Concept, e.Summary, f.IntroducedBy, f.DecidedBy, f.FailureResponse, f.Questions, e.AbsorbedFailures,
+		map[bool]string{true: "; got stuck", false: ""}[e.Stuck])
+	for _, q := range e.Quotes {
+		fmt.Fprintf(b, "  user said: %q\n", source.Clip(q.Text, 200))
 	}
-	fmt.Fprintf(&b, "Estimated mastery %.2f from %d episodes across %d session(s).\n", sc.Mastery, len(sc.Episodes), len(sessions))
-	for i, id := range sc.Episodes {
-		if i == 10 {
-			fmt.Fprintf(&b, "- … %d more episodes\n", len(sc.Episodes)-10)
-			break
-		}
-		e := byID[id]
-		f := e.Features
-		fmt.Fprintf(&b, "- %s: %s (introduced by %s; decided by %s; on failure: %s; questions: %s; absorbed failures: %d%s)\n",
-			e.Concept, e.Summary, f.IntroducedBy, f.DecidedBy, f.FailureResponse, f.Questions, e.AbsorbedFailures,
-			map[bool]string{true: "; got stuck", false: ""}[e.Stuck])
-		for _, q := range e.Quotes {
-			fmt.Fprintf(&b, "  user said: %q\n", source.Clip(q.Text, 200))
-		}
-	}
-	return b.String()
 }
 
 func LoadResult(dir string) ([]Scored, error) {

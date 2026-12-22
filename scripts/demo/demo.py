@@ -11,6 +11,7 @@ import sys
 import tempfile
 import termios
 import time
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 import pyte
@@ -29,25 +30,53 @@ if "--help" in sys.argv:
     print("Usage: claude -p --output-format json --max-turns --no-session-persistence")
     sys.exit(0)
 p = sys.stdin.read()
-time.sleep(0.6)
-feat = {"introduced_by": "agent", "decided_by": "agent", "failure_response": "delegated", "questions": "none",
-        "corrections": "none", "verified_output": False, "engagement": "flat"}
+time.sleep(0.7)
+
+
+def feat(by, q="none", checked=False):
+    return {"introduced_by": by, "decided_by": by, "failure_response": "delegated" if by == "agent" else "user_hypothesis", "questions": q,
+            "corrections": "none", "verified_output": checked, "engagement": "flat"}
+
+
+TOPICS = {
+    "client hello": ("reading the ClientHello before the TLS library consumes it", feat("user", "conceptual"), 0),
+    "ja4": ("computing a JA4 fingerprint from cipher and extension lists", feat("agent"), 1),
+    "user-agent": ("judging a TLS fingerprint against the claimed browser", feat("user", "none", True), 0),
+    "counter": ("counting requests of one client across several nodes", feat("user", "none", True), 0),
+    "redis is down": ("choosing what a limiter does when its store fails", feat("agent"), 2),
+    "unit": ("ordering systemd units by readiness", feat("agent"), 3),
+    "logrotate": ("rotating a log that a process keeps open", feat("agent"), 1),
+}
 if "<<gym:chapter" in p:
-    first = re.search(r"messages #(\d+)", p).group(1)
-    eps = [dict(concept=c, summary=s, kind="mechanism", durability="high", blast_radius="high", delegation="passive",
-                features=feat, absorbed_failures=1, stuck=False, refs=[int(first)], quotes=[]) for c, s in [
-        ("computing a JA4 fingerprint from the raw ClientHello", "The agent chose the capture point and wrote the parser."),
-        ("placing request-path logic in a proxy module, plugin or service", "The agent weighed build coupling and change rate.")]]
+    eps = []
+    for word, (concept, f, absorbed) in TOPICS.items():
+        refs = [int(n) for n, t in re.findall(r"(?m)^#(\d+) USER: (.*)$", p) if word in t.lower()]
+        if refs:
+            eps.append(dict(concept=concept, summary="Worked on it in this chunk.", kind="mechanism", durability="high", blast_radius="high",
+                            delegation="passive" if f["decided_by"] == "agent" else "none", features=f, absorbed_failures=absorbed, stuck=False,
+                            refs=refs, quotes=[]))
     out = json.dumps({"episodes": eps})
 elif "<<gym:merge" in p:
-    ids = re.findall(r"(?m)^(c\d{3}-e\d+) \|", p)
+    def ids(word):
+        return [m.group(1) for m in re.finditer(r"(?m)^(c\d{3}-e\d+) \|(.*)$", p) if TOPICS[word][0] in m.group(2)]
+    def skill(key, title, sentence, word, domain):
+        return dict(key=key, title=title, sentence=sentence, domain=domain, shape="whole", stuck_points=[], episodes=ids(word), focus=False)
     out = json.dumps({"skills": [
-        dict(key="tls-client-fingerprinting", title="Compute JA4 from the raw TLS ClientHello",
-             sentence="Compute a JA4 fingerprint from raw ClientHello bytes and log it per request.",
-             domain="network security", shape="whole", stuck_points=[], episodes=ids[:1]),
-        dict(key="proxy-logic-placement", title="Place proxy logic in a module, plugin or service",
-             sentence="Decide whether request-path logic belongs in a module, a plugin or a service.",
-             domain="web infrastructure", shape="whole", stuck_points=[], episodes=ids[1:])], "dropped": []})
+        skill("read-client-hello", "Read the ClientHello in time", "Capture the ClientHello before the TLS library consumes it.", "client hello", "network security"),
+        skill("compute-ja4", "Compute JA4 from the hello", "Compute a JA4 fingerprint from raw ClientHello bytes.", "ja4", "network security"),
+        skill("judge-user-agent", "Judge a User-Agent claim", "Decide whether a fingerprint fits the claimed browser.", "user-agent", "network security"),
+        skill("shared-counters", "Count requests across nodes", "Build a request counter that all nodes share.", "counter", "backend"),
+        skill("limiter-store-failure", "Limiter with a failed store", "Decide what a limiter does when its store is down.", "redis is down", "backend"),
+        skill("systemd-readiness", "Order systemd units by readiness", "Start a service only when its dependency can answer.", "unit", "linux"),
+        skill("logrotate-open-files", "Rotate a log that stays open", "Rotate a log file without losing lines.", "logrotate", "linux")],
+        "areas": [
+            dict(key="tls-client-identity", title="Identify clients from the TLS handshake", domain="network security", focus=False,
+                 sentence="Fingerprint a TLS client from its first bytes and test it against its User-Agent.",
+                 skills=["read-client-hello", "compute-ja4", "judge-user-agent"]),
+            dict(key="distributed-rate-limits", title="Limit requests across nodes", domain="backend", focus=False,
+                 sentence="Limit one client across several nodes, also when the shared store fails.",
+                 skills=["shared-counters", "limiter-store-failure"])],
+        "dropped": [], "focus_missing": []})
 else:
     out = open(SAMPLE).read()
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": out}))
@@ -68,27 +97,39 @@ GO_CODE = "\n".join("func (c *helloConn) step%d(b []byte) (int, error) {\n\tif c
                      "\tn, err := c.Conn.Read(b)\n\tc.buf = append(c.buf, b[:n]...)\n\treturn n, err\n}" % i for i in range(60))
 
 
-TALK = [t for i in range(12) for t in (
-    "why does curl give a different value than python on step %d?" % i,
-    "curl and python use different TLS libraries. curl offers more cipher suites and sends ALPN with h2. Python's ssl module sends no ALPN "
-    "unless the code asks for it, so the first part of JA4 differs. The extension list differs too: OpenSSL adds encrypt_then_mac and "
-    "post_handshake_auth, and the signature algorithms come in another order. Both values are correct. Each one names the library that "
-    "really runs, which is the point of the fingerprint. I compared each value with tshark's tls.handshake.ja4 for the same source port, "
-    "and they match. I also checked that GREASE values are dropped before the count, and that the lists are sorted as four-digit hex.")]
+ANSWER = ("The login service terminates TLS itself, so the first bytes reach this process before the library parses them. I changed the "
+          "listener, ran the tests and compared the values with a packet capture for the same source port. They match. The change keeps "
+          "every byte in order, so the handshake still works, and the access log now has the value on each request line. ")
+PHASES = [(12, 4, "where can we still read the client hello?"), (17, 5, "compute the ja4 value from it"),
+          (10, 4, "is this really chrome? check it against its user-agent"), (14, 5, "the counter must be shared by all three nodes"),
+          (6, 3, "and when redis is down? just pick something"), (3, 4, "the unit starts before redis answers, fix it"),
+          (8, 4, "back to ja4: chromium gives a new value each time"), (2, 3, "logrotate loses lines, fix it"),
+          (4, 4, "test the counter with two nodes")]
 
 
-def claude_code(home, day, turns, tools=0):
+def long_session():
+    turns, minutes, at = [], [], 0
+    for count, pace, text in PHASES:
+        for i in range(count):
+            turns += [text, ANSWER * 2]
+            minutes += [at, at + pace - 1]
+            at += pace
+    return turns, minutes
+
+
+def claude_code(home, day, turns, tools=0, minutes=None):
     sid = "00000000-0000-4000-8000-%012d" % day
     d = os.path.join(home, ".claude", "projects", "-home-dev-ticketing")
     os.makedirs(d, exist_ok=True)
     path = os.path.join(d, sid + ".jsonl")
     with open(path, "w") as f:
         for i, text in enumerate(turns):
+            at = stamp(day, minutes[i] if minutes else i)
             if i % 2 == 0:
-                e = {"type": "user", "uuid": "u%d" % i, "sessionId": sid, "timestamp": stamp(day, i), "cwd": "/home/dev/ticketing",
+                e = {"type": "user", "uuid": "u%d" % i, "sessionId": sid, "timestamp": at, "cwd": "/home/dev/ticketing",
                      "message": {"role": "user", "content": text}}
             else:
-                e = {"type": "assistant", "uuid": "a%d" % i, "sessionId": sid, "timestamp": stamp(day, i),
+                e = {"type": "assistant", "uuid": "a%d" % i, "sessionId": sid, "timestamp": at,
                      "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}
             f.write(json.dumps(e) + "\n")
         for t in range(tools):
@@ -139,12 +180,9 @@ def build_home():
     home = tempfile.mkdtemp(prefix="gym-demo-")
     claude_code(home, 1, ["postgres replica lag spikes every night",
                           "The nightly VACUUM on the primary writes a large WAL burst. The replica applies it in one process, so lag grows."], tools=1)
-    claude_code(home, 2, ["add JA4 fingerprints to the login logs",
-                          "The login service terminates TLS itself, so the ClientHello reaches this process. I wrap the listener, buffer the first TLS record and compute JA4 from it. r.TLS holds only the negotiated result, so it cannot identify the client.",
-                          "ok do it. should this be an nginx module instead?",
-                          "A compiled nginx module must match the exact nginx build, so each package update needs a rebuild. Logic that changes often is cheaper in a plugin or a service.",
-                          "fine, keep it in the go service",
-                          "Done. Each access-log line has fp=<ja4>. Three Chromium connections gave three extension orders and one JA4."] + TALK, tools=5)
+    turns, minutes = long_session()
+    turns[0] = "add bot detection to the login service. " + turns[0]
+    claude_code(home, 2, turns, minutes=minutes)
     codex(home, 3, ["per-key rate limit across three api nodes",
                     "Each node counts alone, so a key gets three times the limit. I moved the counter to Redis with a sliding window."])
     claude_app(home, [(5, "Lease termination letter", ["write the termination letter for my flat", "Here is a letter that gives notice under the statutory period."]),
@@ -156,7 +194,7 @@ def build_home():
     with open(os.path.join(bindir, "claude"), "w") as f:
         f.write(FAKE_CLAUDE.replace("SAMPLE", repr(os.path.join(ROOT, "testdata", "gym-sample.md"))))
     os.chmod(os.path.join(bindir, "claude"), 0o755)
-    json.dump({"agent": "claude", "since": "30d"}, open(os.path.join(home, "gym", "config.json"), "w"))
+    json.dump({"agent": "claude", "since": "30d", "chunk_bytes": 14000}, open(os.path.join(home, "gym", "config.json"), "w"))
     env = dict(PATH=bindir + ":/usr/bin:/bin", HOME=home, GYM_HOME=os.path.join(home, "gym"),
                CLAUDE_CONFIG_DIR=os.path.join(home, ".claude"), CODEX_HOME=os.path.join(home, ".codex"),
                GYM_OPENCODE_DB=os.path.join(home, "none.db"), GYM_CLIPBOARD_FILE=os.path.join(home, "clip"),
@@ -234,12 +272,16 @@ def record(env, home):
     rec.key("\x1b[B", ms=900)
     rec.key("\r", wait=0.8, ms=3000)
     rec.key("\r", wait=0.2, ms=150)
-    rec.until("proposed")
-    rec.shot(2600)
-    rec.key("y", wait=0.2, ms=150)
-    rec.until("GYM.md written")
-    rec.shot(1800)
-    rec.key("\x1b[A", ms=500)
+    rec.until("MAIN AREAS")
+    rec.shot(5000)
+    for _ in range(4):
+        rec.key("\x1b[B", ms=700)
+    rec.shot(1200)
+    rec.key("\r", wait=0.2, ms=150)
+    rec.until("labs written")
+    rec.shot(2000)
+    for _ in range(2):
+        rec.key("\x1b[A", ms=300)
     rec.key("\r", wait=1.2, ms=2600)
     for _ in range(16):
         rec.key("\x1b[B", wait=0.08, ms=110)
@@ -325,10 +367,13 @@ def main():
         shutil.rmtree(home, ignore_errors=True)
     faces, fallback = fonts()
     images = [render(g, faces, fallback) for g, _ in frames]
-    sample = Image.new("RGB", (images[0].width, images[0].height * 4))
-    for i, k in enumerate([0, len(images) // 3, 2 * len(images) // 3, len(images) - 1]):
-        sample.paste(images[k], (0, i * images[0].height))
-    palette = sample.quantize(colors=128, method=Image.Quantize.MEDIANCUT)
+    flat = Counter()
+    for im in images:
+        for n, c in im.getcolors(1 << 24):
+            flat[c] += n
+    flat = [c for c, _ in flat.most_common(255)]
+    palette = Image.new("P", (1, 1))
+    palette.putpalette([v for c in flat + [BG] * (256 - len(flat)) for v in c])
     out = [im.quantize(palette=palette, dither=Image.Dither.NONE) for im in images]
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     out[0].save(OUT, save_all=True, append_images=out[1:], duration=[ms for _, ms in frames], loop=0, optimize=True)

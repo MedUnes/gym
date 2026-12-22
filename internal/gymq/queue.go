@@ -22,6 +22,8 @@ type Item struct {
 	Shape      string   `json:"shape"`
 	Level      string   `json:"level"`
 	Stuck      []string `json:"stuck,omitempty"`
+	Skills     []string `json:"skills,omitempty"`
+	Covers     []string `json:"covers,omitempty"`
 	Evidence   string   `json:"evidence"`
 	Deny       []string `json:"deny,omitempty"`
 	Score      float64  `json:"score"`
@@ -33,6 +35,13 @@ type Item struct {
 	Created    string   `json:"created"`
 	Status     string   `json:"status"`
 	GymPath    string   `json:"gym_path,omitempty"`
+}
+
+func (it *Item) SkillKeys() []string {
+	if len(it.Skills) > 0 {
+		return it.Skills
+	}
+	return []string{it.Key}
 }
 
 type Queue struct {
@@ -92,6 +101,37 @@ func (q *Queue) Upsert(it *Item) bool {
 	}
 	q.Items = append(q.Items, it)
 	return true
+}
+
+func (q *Queue) Recent(key, scan string) bool {
+	cut := time.Now().Add(-30 * 24 * time.Hour)
+	for _, it := range q.Items {
+		if it.Key == key && it.Status == "done" && it.Scan != scan {
+			if t, err := time.Parse(time.RFC3339, it.Created); err == nil && t.After(cut) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (q *Queue) In(scan, key string) *Item {
+	for _, it := range q.Items {
+		if it.Scan == scan && it.Key == key {
+			return it
+		}
+	}
+	return nil
+}
+
+func (q *Queue) DropPending(scan string) {
+	kept := q.Items[:0]
+	for _, it := range q.Items {
+		if it.Scan != scan || it.Status != "pending" {
+			kept = append(kept, it)
+		}
+	}
+	q.Items = kept
 }
 
 func (q *Queue) Pending() []*Item {

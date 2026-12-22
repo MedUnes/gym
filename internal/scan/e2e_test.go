@@ -77,12 +77,13 @@ func fakeAnswer(p string) string {
 			}
 			groups[key] = append(groups[key], f[0])
 		}
-		var skills []string
+		var skills, areas []string
 		for k, ids := range groups {
+			areas = append(areas, fmt.Sprintf(`{"key":"%s-area","title":%q,"sentence":"Decide correctly without help.","domain":"misc","skills":[%q]}`, k, "Area of "+k, k))
 			b, _ := json.Marshal(ids)
 			skills = append(skills, fmt.Sprintf(`{"key":%q,"title":%q,"sentence":"Decide correctly without help.","domain":"misc","shape":"whole","stuck_points":[],"episodes":%s}`, k, strings.ReplaceAll(k, "-", " "), b))
 		}
-		return `{"skills":[` + strings.Join(skills, ",") + `],"dropped":[]}`
+		return `{"skills":[` + strings.Join(skills, ",") + `],"areas":[` + strings.Join(areas, ",") + `],"dropped":[]}`
 	case "author":
 		return "```markdown\n" + validGym + "\n```"
 	case "polish":

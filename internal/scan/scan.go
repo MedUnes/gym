@@ -41,6 +41,7 @@ type Meta struct {
 	Sources []SourceMeta   `json:"sources"`
 	Chunks  []ledger.Chunk `json:"chunks"`
 	Samples int            `json:"samples"`
+	Focus   string         `json:"focus,omitempty"`
 	Done    bool           `json:"done"`
 }
 
@@ -52,6 +53,7 @@ type Result struct {
 	Episodes  int
 	Skills    int
 	Proposals []*gymq.Item
+	Map       *Map
 }
 
 func readMeta(dir string) (*Meta, error) {
@@ -336,7 +338,7 @@ func Run(ctx context.Context, dir string, r agent.Runner, cfg agent.Config, w io
 	for _, e := range eps {
 		known[e.ID] = true
 	}
-	mprompt := prompts.Merge(strings.Join(orNone(prof.Known()), "\n"), episodeLines(eps, meta))
+	mprompt := prompts.Merge(strings.Join(orNone(prof.Known()), "\n"), episodeLines(eps, meta), meta.Focus)
 	var pend []Pending
 	var merr error
 	var mu sync.Mutex
@@ -367,7 +369,7 @@ func Run(ctx context.Context, dir string, r agent.Runner, cfg agent.Config, w io
 		return nil, pend, merr
 	}
 
-	res, err := finalize(dir, meta, eps, prof, cfg)
+	res, err := finalize(dir, meta, cfg)
 	if err != nil {
 		return nil, nil, err
 	}

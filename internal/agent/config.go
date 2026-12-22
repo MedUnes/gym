@@ -48,7 +48,7 @@ var Keys = []Key{
 	{"since", "14d", "scan window when no sessions are named, e.g. 36h, 14d, 2w"},
 	{"passes", "3", "merge passes per scan; 1 when one chat answers every prompt"},
 	{"parallel", "3", "agent calls at once"},
-	{"max_proposals", "3", "gyms proposed per scan"},
+	{"max_proposals", "5", "most labs that gym suggests per scan"},
 	{"chunk_bytes", "90000", "transcript bytes per agent call"},
 	{"max_chunks", "300", "safety cap on agent calls per scan"},
 	{"timeout_sec", "900", "seconds per agent call"},
@@ -81,7 +81,7 @@ func LoadConfig() Config {
 	}
 	def(&c.Passes, 3)
 	def(&c.Parallel, 3)
-	def(&c.MaxProposals, 3)
+	def(&c.MaxProposals, 5)
 	def(&c.ChunkBytes, 90000)
 	def(&c.MaxChunks, 300)
 	def(&c.TimeoutSec, 900)

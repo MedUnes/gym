@@ -126,7 +126,7 @@ func LoadClaude(path string, withSubs bool) (*Session, error) {
 	if s.Title == "" {
 		for _, m := range msgs {
 			if m.Role == "user" && !m.Sub && len(m.Parts) > 0 && !m.Parts[0].Synthetic && m.Parts[0].T == "text" {
-				s.Title = Clip(strings.Join(strings.Fields(m.Parts[0].Text), " "), 70)
+				s.Title = Short(m.Parts[0].Text, 80)
 				break
 			}
 		}
@@ -260,7 +260,7 @@ func ClaudeSessions() []Info {
 			}
 			if first == "" && d["type"] == "user" && d["isMeta"] != true {
 				if c, ok := mget(d, "message")["content"].(string); ok && !strings.HasPrefix(c, "<") {
-					first = Clip(strings.Join(strings.Fields(c), " "), 60)
+					first = Short(c, 80)
 				}
 			}
 			return true

@@ -14,10 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/term"
+
 	"github.com/medunes/gym/internal/agent"
 	"github.com/medunes/gym/internal/gymq"
 	"github.com/medunes/gym/internal/install"
 	"github.com/medunes/gym/internal/paths"
+	"github.com/medunes/gym/internal/pick"
 	"github.com/medunes/gym/internal/profile"
 	"github.com/medunes/gym/internal/prompts"
 	"github.com/medunes/gym/internal/scan"
@@ -29,7 +32,7 @@ var version = "dev"
 
 const usage = `gym: turn your AI sessions into GYM.md practice sets
 
-  gym                    open gym: pick sessions, scan them (agent or copy and paste), read your gyms
+  gym                    open gym: pick sessions, scan them, see what you worked on, choose labs, read them
   gym import EXPORT...   add a Claude app export (.zip, folder or conversations.json) to gym's list
   gym scan [SRC...]      scan without the interface (scripts, cron, /gym inside an agent)
   gym doctor [--ping]    check agents, stores, clipboard and the /gym command
@@ -39,7 +42,8 @@ const usage = `gym: turn your AI sessions into GYM.md practice sets
 const usageAll = `gym: turn your AI sessions into GYM.md practice sets
 
   gym                          the interface (in a terminal); without one: pending yes/no
-  gym scan [SRC...]            deep-scan sessions, then ask yes/no per proposed gym
+  gym scan [SRC...]            scan sessions, show what you worked on, then ask yes/no per suggested lab
+      --focus "TOPICS"         topics that you want labs on; with --resume it groups the scan again
       --since 14d              window when no SRC is named (config: since)
       --agent A  --model M     who answers the prompts (config: agent, model)
       --passes N               merge passes (config: passes)
@@ -217,6 +221,13 @@ func optionalValue(args []string, flagName, def string) []string {
 	return out
 }
 
+func width() int {
+	if w, _, err := term.GetSize(os.Stdout.Fd()); err == nil && w > 0 {
+		return w
+	}
+	return 100
+}
+
 func short(s string, n int) string {
 	r := []rune(strings.Join(strings.Fields(s), " "))
 	if len(r) <= n {
@@ -232,6 +243,7 @@ func cmdScan(ctx context.Context, args []string) error {
 	model := fs.String("model", "", "model for the agent (default: config model)")
 	passes := fs.Int("passes", 0, "merge passes (default: config passes)")
 	fs.IntVar(passes, "merge-passes", 0, "old name of --passes")
+	focus := fs.String("focus", "", "topics that you want labs on, for example \"tls, rate limits\"")
 	resume := fs.String("resume", "", "continue a scan directory (alone: the latest)")
 	dry := fs.Bool("dry-run", false, "show the plan, call no agent, write nothing")
 	show := fs.Bool("show", false, "with --dry-run: print the transcript text each call would get")
@@ -283,6 +295,11 @@ func cmdScan(ctx context.Context, args []string) error {
 	} else if *dry {
 		return errors.New("--dry-run plans a new scan: drop --resume")
 	}
+	if *focus != "" {
+		if err := scan.SetFocus(dir, *focus); err != nil {
+			return err
+		}
+	}
 	r, err := agent.New(cfg, *agentF, *model, sourceAgent(dir))
 	if err != nil {
 		return err
@@ -293,7 +310,7 @@ func cmdScan(ctx context.Context, args []string) error {
 		for _, p := range pend {
 			fmt.Printf("PENDING %s %s\n", p.Key, p.Prompt)
 		}
-		fmt.Printf("\n%d prompt(s) waiting in %s\n", len(pend), filepath.Join(dir, "outbox"))
+		fmt.Printf("\nprompts that wait in %s: %d\n", filepath.Join(dir, "outbox"), len(pend))
 		fmt.Println("paste each one into any LLM and save the reply under the same name in", filepath.Join(dir, "inbox"))
 		fmt.Printf("then run: gym scan --resume %s --agent manual\n", dir)
 		if err == nil {
@@ -303,9 +320,11 @@ func cmdScan(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%d episodes → %d skills → %d proposed\n", res.Episodes, res.Skills, len(res.Proposals))
+	if res.Map != nil && res.Skills > 0 {
+		fmt.Printf("\n%s\n\n", pick.MapChart(res.Map, width()))
+	}
 	if len(res.Proposals) == 0 {
-		fmt.Println("nothing worth a gym in these sessions (details: " + filepath.Join(dir, "result.json") + ")")
+		fmt.Println("no new lab to suggest. To choose a topic yourself, run `gym` and open this session.")
 		return nil
 	}
 	if isTTY() {
@@ -314,7 +333,7 @@ func cmdScan(ctx context.Context, args []string) error {
 	for _, it := range res.Proposals {
 		fmt.Printf("  [%s] %s: %s\n", it.ID, it.Title, it.Sentence)
 	}
-	fmt.Println("answer with `gym` (yes/no per gym)")
+	fmt.Println("to choose, run `gym` and open the session, or run `gym accept ID` or `gym reject ID`")
 	return nil
 }
 
@@ -364,7 +383,7 @@ func review(ctx context.Context, r agent.Runner) error {
 		return nil
 	}
 	in := bufio.NewReader(os.Stdin)
-	fmt.Printf("%d gym(s) proposed\n\n", len(pend))
+	fmt.Printf("suggested labs: %d\n\n", len(pend))
 	for i, it := range pend {
 		fmt.Printf(" %d. %s\n    %s\n    [y/n/q] ", i+1, it.Title, it.Sentence)
 		line, err := in.ReadString('\n')
@@ -385,7 +404,9 @@ func review(ctx context.Context, r agent.Runner) error {
 			fmt.Println("    →", path)
 		case "n", "no":
 			it.Status = "rejected"
-			prof.Reject(it.Key)
+			for _, k := range it.SkillKeys() {
+				prof.Reject(k)
+			}
 			if err := saveBoth(q, prof); err != nil {
 				return err
 			}
@@ -455,7 +476,9 @@ func cmdReject(args []string) error {
 		return err
 	}
 	it.Status = "rejected"
-	prof.Reject(it.Key)
+	for _, k := range it.SkillKeys() {
+		prof.Reject(k)
+	}
 	return saveBoth(q, prof)
 }
 
@@ -506,7 +529,7 @@ func cmdSessions(args []string) error {
 		fmt.Printf("%s  %-9s %-36s %s\n", time.UnixMilli(int64(s.Updated)).Format("2006-01-02 15:04"), s.Agent, s.ID, short(label, 110))
 	}
 	if len(rows) > 0 {
-		fmt.Printf("%d session(s)\n", len(rows))
+		fmt.Printf("sessions: %d\n", len(rows))
 	}
 	return nil
 }
